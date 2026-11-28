@@ -63,8 +63,11 @@ export function negotiate(graph: Graph): Negotiation {
         const s = p && n.data.probe?.streams.find((x) => x.index === p.streamIndex);
         if (s && p?.domain === "frames") {
           result = formatFromStream(s);
-          if (result.media === "video" && residency.get(n.id)?.resident) {
-            result = { ...result, pix_fmt: cudaSurfaceFormat(result.pix_fmt), hw: "cuda" };
+          // cuda decoding hands out NVDEC surface formats (nv12, p010le …), also when ffmpeg
+          // copies the frames to system memory because they can't stay on the GPU
+          const res = residency.get(n.id);
+          if (result.media === "video" && res) {
+            result = { ...result, pix_fmt: cudaSurfaceFormat(result.pix_fmt), ...(res.resident ? { hw: "cuda" as const } : {}) };
           }
         }
       } else if (n.data.kind === "filter") {

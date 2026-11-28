@@ -132,6 +132,23 @@ describe("previewCommand", () => {
     expect(args[args.indexOf("-filter_complex") + 1]).toMatch(/scale_cuda=1920:-2,hwdownload,format=nv12\[v\]$/);
   });
 
+  it("downloads in the NVDEC format when the Input's frames can't stay on the GPU", () => {
+    const fc = (gpuFrames: "auto" | "off", cpuBranch: boolean) => {
+      const g = new G();
+      const inp = g.input("in.mkv", { hwaccel: "cuda", gpuFrames });
+      const sc = g.add({ ...newFilterData("scale_cuda"), params: { w: "640", h: "-2", format: "", interp_algo: "" } });
+      g.link(inp, "f0", sc, "in");
+      if (cpuBranch) g.link(inp, "f0", g.add(newFilterData("crop")), "in");
+      const { args } = previewCommand(g.graph, g.preview(sc, "out"));
+      expect(args).not.toContain("-hwaccel_output_format");
+      return args[args.indexOf("-filter_complex") + 1];
+    };
+    // ffmpeg copies cuda-decoded frames to system memory as nv12, not as the file's yuv420p
+    const want = "[0:v]hwupload_cuda,scale_cuda=640:-2,hwdownload,format=nv12[v]";
+    expect(fc("off", false)).toBe(want);
+    expect(fc("auto", true)).toBe(want);
+  });
+
   it("works upstream of a disabled Output", () => {
     const g = new G();
     const inp = g.input();

@@ -613,5 +613,17 @@ ${r.stderr.toString().slice(-2000)}`);
       const png = renderPng(c.args);
       expect([png.width, png.height]).toEqual([640, 360]);
     });
+
+    it.skipIf(!process.env.FFMPEG_E2E_NVENC)("downloads CUDA frames when the Input's frames can't stay on the GPU", () => {
+      const g = new G();
+      const inp = g.add({ ...newInputData(sample), probe: sampleProbe, options: { ...newInputData("").options, hwaccel: "cuda", gpuFrames: "off" } });
+      const sc = g.add({ ...newFilterData("scale_cuda"), params: { w: "640", h: "-2", format: "", interp_algo: "" } });
+      g.link(inp, "f0", sc, "in");
+      const p = g.add(newPreviewData());
+      g.edges.push({ id: "pv", source: sc, sourceHandle: "out", target: p, targetHandle: "in" });
+      const c = previewCommand(g.graph, p);
+      expect(c.args).not.toContain("-hwaccel_output_format");
+      expect([renderPng(c.args).width, renderPng(c.args).height]).toEqual([640, 360]);
+    });
   });
 });

@@ -356,7 +356,11 @@ describe("GPU pipeline", () => {
         probe: { ...MKV_PROBE, streams: MKV_PROBE.streams.map((s) => (s.codec_type === "video" ? { ...s, pix_fmt: "yuv420p10le" } : s)) },
         options: { ...newInputData("").options, hwaccel: "cuda", hwaccel_device: "1" },
       });
-    expect(chain(tenBit, [crop, "scale_cuda"]).fc).toContain(",format=p010le,hwupload_cuda=device=1,scale_cuda");
+    // cuda decoding already hands out p010le, also after ffmpeg copies the frames to system memory
+    expect(chain(tenBit, [crop, "scale_cuda"]).fc).toBe("[0:v]crop=iw:ih-280:0:140,hwupload_cuda=device=1,scale_cuda=1920:-2[v]");
+    const tenBitCpu = (g: G) =>
+      g.add({ ...newInputData("in.mkv"), probe: { ...MKV_PROBE, streams: MKV_PROBE.streams.map((s) => (s.codec_type === "video" ? { ...s, pix_fmt: "yuv420p10le" } : s)) } });
+    expect(chain(tenBitCpu, [crop, "scale_cuda"]).fc).toContain(",format=p010le,hwupload_cuda,scale_cuda");
     // CPU decode: CUDA filters still work, frames are uploaded once
     expect(chain((g) => g.input("in.mkv"), ["scale_cuda"]).fc).toBe("[0:v]hwupload_cuda,scale_cuda=1920:-2[v]");
   });

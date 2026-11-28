@@ -74,6 +74,7 @@ ffmpegnodes: a Tauri 2 + React 19 + React Flow (@xyflow/react) node editor that 
   - The viewer's zoom math is in `src/ui/imageView.ts`; "1×" is one image pixel per device pixel.
 - **Devices** (GPU/CPU per stage and stream): `jobDevices(graph, ser)` in `src/model/devices.ts` derives them from the rules in `src/model/hw.ts`.
   - An unset CUDA device is GPU 0; nvenc without `gpu` is "auto".
+  - A cuda-decoded Input's video reports the NVDEC surface format (`cudaSurfaceFormat`: nv12, p010le …) in `negotiate`, also when its frames are not kept on the GPU, because ffmpeg downloads them in that format. `hw: "cuda"` is set only when they stay resident.
   - Per-stream devices follow `ser.outputs[k].streams`, which is in `-map` order (ffmpeg's `#file:index`).
 - **Canvas wheel zoom** is the app's own, not React Flow's (`zoomOnScroll` is off).
   - The math is in `src/ui/wheelZoom.ts` and the handler is in `Canvas.tsx`.
