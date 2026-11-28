@@ -24,6 +24,8 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
 - Quick-add, duplicate, save/load with autosave
 - Installers for Windows, macOS and Linux
 
+♥️ Support this project: https://ko-fi.com/chrispzone ♥️
+
 | ![GUI Demo](media/GUI_main.png) |
 |:---:|
 | *Main Screen & Node Tree* |
@@ -34,7 +36,7 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
 
 | ![GUI Demo](media/GUI_preview-viewer.png) |
 |:---:|
-| *Preview Viewer* |
+| *Preview Viewer (Big Buck Bunny (c) copyright 2008, Blender Foundation / www.bigbuckbunny.org)* |
 
 | ![GUI Demo](media/GUI_parallel-jobs.png) |
 |:---:|
@@ -90,7 +92,12 @@ Built with Tauri 2 (Rust) and React.
   - **Windows:** "New window" (Ctrl+Shift+N) opens another window with its own graph, and jobs can run in each. An extra window keeps its graph until it is closed; after a restart, only the main window's graph comes back.
 - **Run:** a live command preview, copyable for PowerShell or other shells; progress, speed and cancel.
 
-## Prerequisites
+♥️ Support this project: https://ko-fi.com/chrispzone ♥️
+
+-----
+
+
+## Dev Prerequisites
 
 - Node 20+ and pnpm.
 - Rust (https://rustup.rs). On Windows you also need the MSVC build tools and WebView2; see https://tauri.app/start/prerequisites/.
@@ -163,6 +170,10 @@ Bug reports, ideas and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBU
 ## License
 
 MIT, see [LICENSE](LICENSE). The bundled ffmpeg docs (`src/docs/*.json`) are text from FFmpeg's documentation and stay under FFmpeg's LGPL-2.1-or-later; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Disclaimer
+
+ffmpegnodes is provided "as is", without warranty of any kind. You use it at your own risk. The author is not liable for any damage or data loss it causes, including overwritten, corrupted or lost files. Keep backups of important files, and check the command before you run it.
 
 ## Trademark
 

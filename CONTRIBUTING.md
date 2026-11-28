@@ -10,7 +10,7 @@ Bug reports, ideas and pull requests are welcome.
 
 ## Setting up
 
-You need Node 20+, pnpm, Rust, and `ffmpeg` / `ffprobe`. The [README](README.md#prerequisites) has the details.
+You need Node 20+, pnpm, Rust, and `ffmpeg` / `ffprobe`. The [README](README.md#dev-prerequisites) has the details.
 
 ```bash
 pnpm install
