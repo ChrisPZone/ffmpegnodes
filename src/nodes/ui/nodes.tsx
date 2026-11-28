@@ -9,6 +9,7 @@ import { getEncoderSchema, withDefaults } from "../defs/encoders";
 import { defaultParams } from "../defs/filters";
 import { filterDefOf } from "../defs/generic";
 import { letterboxSource, LETTERBOX_ID } from "../../model/letterbox";
+import { Toggle } from "../../inspector/widgets";
 import type { GNode } from "../../model/types";
 import { NodeShell, PadGroup, PadRow } from "./NodeShell";
 
@@ -176,6 +177,7 @@ function EncoderNode({ id, data, selected }: NodeProps<AppNode>) {
 
 function MuxerNode({ id, data, selected }: NodeProps<AppNode>) {
   const d = data as MuxerNodeData;
+  const updateData = useGraph((s) => s.updateData);
   const nodes = useGraph((s) => s.nodes);
   const edges = useGraph((s) => s.edges);
   const counters: Partial<Record<Media, number>> = {};
@@ -204,13 +206,14 @@ function MuxerNode({ id, data, selected }: NodeProps<AppNode>) {
     <NodeShell
       id={id}
       title="Output"
+      headerExtra={<Toggle small checked={!d.disabled} onChange={(on) => updateData(id, { disabled: !on })} label={d.disabled ? "Disabled: click to render this Output" : "Enabled: click to leave this Output out"} />}
       subtitle={d.path ? basename(d.path) : undefined}
       selected={selected}
       inputs={inputs}
       outputs={[]}
       inputMedia={(p) => labels.get(p.id)?.media}
     >
-      <div className="muted small">{fmt === "image2" ? (d.singleImage ? "single image" : "image sequence") : fmt ? `container: ${fmt}` : d.path ? "unknown container" : "Set a file name in the inspector →"}</div>
+      <div className="muted small">{d.disabled ? "disabled: not rendered" : fmt === "image2" ? (d.singleImage ? "single image" : "image sequence") : fmt ? `container: ${fmt}` : d.path ? "unknown container" : "Set a file name in the inspector →"}</div>
     </NodeShell>
   );
 }

@@ -193,3 +193,23 @@ export function Section({ title, help, children, collapsed }: { title: string; h
     </details>
   );
 }
+
+/** On/off switch. Space and Enter toggle it (it is a button); `nodrag` keeps it clickable on nodes. */
+export function Toggle({ checked, onChange, label, small }: { checked: boolean; onChange: (v: boolean) => void; label: string; small?: boolean }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      title={label}
+      className={`toggle nodrag${small ? " small" : ""}${checked ? " on" : ""}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        onChange(!checked);
+      }}
+    >
+      <span className="knob" />
+    </button>
+  );
+}

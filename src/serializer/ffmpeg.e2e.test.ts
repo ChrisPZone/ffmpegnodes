@@ -533,6 +533,27 @@ describe.skipIf(!ENABLED)("real ffmpeg", () => {
     }
   }, 120_000);
 
+  it("a disabled Output is not written", () => {
+    const g = new G();
+    const inp = g.add({ ...newInputData(sample), probe: sampleProbe });
+    const e1 = g.add(encoder("video", "libx264"));
+    const e2 = g.add(encoder("video", "libx264"));
+    const keep = join(dir, "enabled.mkv");
+    const skip = join(dir, "disabled.png");
+    const m1 = g.add(newMuxerData(keep));
+    const m2 = g.add({ ...newMuxerData(skip), disabled: true });
+    g.link(inp, "f0", e1, "in");
+    g.link(inp, "f0", e2, "in");
+    g.link(e1, "out", m1);
+    g.link(e2, "out", m2);
+    const ser = serialize(g.graph);
+    // the disabled branch would be an error (h264 into .png) if it counted
+    expect(validate(g.graph, ser, negotiate(g.graph)).filter((d) => d.severity === "error")).toEqual([]);
+    run("ffmpeg", ["-hide_banner", "-y", "-nostats", ...ser.args]);
+    expect(probe(keep).streams[0].codec_name).toBe("h264");
+    expect(readdirSync(dir)).not.toContain("disabled.png");
+  }, 60_000);
+
   it("job popups read the output streams from real ffmpeg stderr", () => {
     const out = join(dir, "popup.mkv");
     const r = spawnSync(

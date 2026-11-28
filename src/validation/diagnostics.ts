@@ -4,6 +4,7 @@ import { TEN_BIT_PIX_FMTS } from "../model/format";
 import { encoderOnGpuFrames, gpuResidency, isGpuEncoder, transferInto } from "../model/hw";
 import type { Capabilities, Diagnostic, GNode, GpuInfo, Graph, InputNodeData, MuxerNodeData, ResolvedEncoderData } from "../model/types";
 import { resolveEncoders } from "../model/encoders";
+import { inactiveNodes } from "../model/active";
 import { letterboxDiagnostics, LETTERBOX_ID } from "../model/letterbox";
 import { isSequencePattern, toFramePattern } from "../model/sequence";
 import { encoderDefaults, getPads, nodeTitle } from "../nodes/defs";
@@ -205,7 +206,15 @@ export function validate(graph: Graph, ser: SerializeResult, neg: Negotiation, c
       if (norm(inp.data.path) === p) out.push({ severity: "error", nodeId: o.nodeId, message: "Output would overwrite one of its inputs." });
     }
   }
-  return dedupe(out);
+  // nodes that only feed disabled Outputs don't run: their problems don't count
+  const inactive = inactiveNodes(g);
+  if (!inactive.size) return dedupe(out);
+  const edgeTarget = new Map(g.edges.map((e) => [e.id, e.target]));
+  const kept = out.filter((d) => !(d.nodeId && inactive.has(d.nodeId)) && !(d.edgeId && inactive.has(edgeTarget.get(d.edgeId) ?? "")));
+  for (const n of g.nodes) {
+    if (n.data.kind === "muxer" && n.data.disabled) kept.push({ severity: "info", nodeId: n.id, message: "Disabled: this Output is not rendered." });
+  }
+  return dedupe(kept);
 }
 
 function checkEncoder(

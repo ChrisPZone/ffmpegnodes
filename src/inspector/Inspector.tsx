@@ -15,7 +15,7 @@ import { useDerived } from "../ui/derived";
 import { COMMON_FORMATS, isMp4Family, resolveFormat } from "../validation/compat";
 import { INPUT_DOC_DEMUXER, INPUT_DOC_OPTIONS } from "../docs/inputOptions";
 import { CliOptionHelp, EncoderHelpContent, EncoderOptionHelp, FilterHelpContent, HelpButton, OptionHelp } from "./HelpPopover";
-import { CommitText, Field, GpuSelect, KVTable, ParamField, Section } from "./widgets";
+import { CommitText, Field, GpuSelect, KVTable, ParamField, Section, Toggle } from "./widgets";
 
 export function Inspector() {
   const selectedId = useGraph((s) => s.selectedId);
@@ -620,6 +620,9 @@ function MuxerInspector({ id, d }: { id: string; d: MuxerNodeData }) {
   return (
     <>
       <Section title="File">
+        <Field label="Enabled" hint="Off: left out of the command, with the nodes that only feed it">
+          <Toggle checked={!d.disabled} onChange={(on) => update({ disabled: !on })} label="Render this Output" />
+        </Field>
         <Field label="Path">
           <CommitText value={d.path} onCommit={(path) => update({ path })} placeholder="/path/to/output.mp4 or frames_%05d.png" />
         </Field>

@@ -1,6 +1,7 @@
 // Everything computed from the graph (command, formats, diagnostics), computed once per change.
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 import type { Diagnostic, Graph } from "../model/types";
+import { inactiveNodes } from "../model/active";
 import { serialize, type SerializeResult } from "../serializer";
 import { useGraph } from "../store/graph";
 import { validate } from "../validation/diagnostics";
@@ -14,6 +15,8 @@ export interface Derived {
   errors: number;
   byNode: Map<string, Diagnostic[]>;
   byEdge: Map<string, Diagnostic[]>;
+  /** Disabled Outputs and the nodes that only feed them (drawn dimmed). */
+  inactive: Set<string>;
 }
 
 const Ctx = createContext<Derived | null>(null);
@@ -34,7 +37,8 @@ export function DerivedProvider({ children }: { children: ReactNode }) {
       if (d.nodeId) byNode.set(d.nodeId, [...(byNode.get(d.nodeId) ?? []), d]);
       if (d.edgeId) byEdge.set(d.edgeId, [...(byEdge.get(d.edgeId) ?? []), d]);
     }
-    return { graph, ser, neg, diagnostics, errors: diagnostics.filter((d) => d.severity === "error").length, byNode, byEdge };
+    const inactive = inactiveNodes(graph);
+    return { graph, ser, neg, diagnostics, errors: diagnostics.filter((d) => d.severity === "error").length, byNode, byEdge, inactive };
   }, [nodes, edges, caps, gpus]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

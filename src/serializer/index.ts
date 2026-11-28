@@ -12,6 +12,7 @@ import {
   type ParamValue,
 } from "../model/types";
 import { resolveEncoders } from "../model/encoders";
+import { activeGraph } from "../model/active";
 import { inputDemuxArgs } from "../model/sequence";
 import { encoderOnGpuFrames, gpuResidency, transferInto, uploadDevice } from "../model/hw";
 import { cudaUploadFormat } from "../model/format";
@@ -81,7 +82,8 @@ export function encoderArgs(d: ResolvedEncoderData, spec: string, opts: { gpuFra
 }
 
 export function serialize(input: Graph): SerializeResult {
-  const graph = resolveEncoders(input);
+  // disabled Outputs (and what only feeds them) are not part of the command
+  const graph = activeGraph(resolveEncoders(input));
   const diagnostics: Diagnostic[] = [];
   const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
   const residency = gpuResidency(graph);
@@ -91,7 +93,8 @@ export function serialize(input: Graph): SerializeResult {
 
   const muxers = graph.nodes.filter((n): n is GNode<MuxerNodeData> => n.data.kind === "muxer");
   if (muxers.length === 0) {
-    diagnostics.push({ severity: "info", message: "Add an Output node to produce a command." });
+    const anyOutput = input.nodes.some((n) => n.data.kind === "muxer");
+    diagnostics.push({ severity: "info", message: anyOutput ? "All Outputs are disabled." : "Add an Output node to produce a command." });
   }
 
   // ---- 1. resolve what feeds every muxer slot

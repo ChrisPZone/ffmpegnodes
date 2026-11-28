@@ -256,6 +256,8 @@ export interface MuxerNodeData {
   faststart: boolean;
   /** -shortest: stop when the shortest stream ends (e.g. a looped image with audio). */
   shortest?: boolean;
+  /** Left out of the command, together with nodes that only feed it (see model/active.ts). */
+  disabled?: boolean;
   /** Image sequences: number of the first file (-start_number); "" = 1. */
   startNumber?: string;
   /** Image outputs: write one still (-frames:v 1 -update 1) instead of a numbered sequence. */

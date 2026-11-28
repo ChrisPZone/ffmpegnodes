@@ -35,6 +35,10 @@ ffmpegnodes: a Tauri 2 + React 19 + React Flow (@xyflow/react) node editor that 
   - Code that needs an encoder's codec or params should use the resolved graph or `resolveEncoder`.
   - An encoder without parameters is an error, and its stream is left out of the command.
   - Quick fixes for encoder settings must target `paramsId`, not the encoder.
+- **Disabled Outputs** (`MuxerNodeData.disabled`): `src/model/active.ts`.
+  - `inactiveNodes(g)` is the disabled Outputs plus every node that only feeds them. Nodes that feed no Output at all are not included.
+  - `activeGraph(g)` removes them. It runs at the start of `serialize` and `gpuResidency`, so the command, GPU residency, negotiation and devices only see what runs. Code that analyses "what will run" must use it too.
+  - `validate` drops diagnostics on inactive nodes and their incoming wires, and adds an info on each disabled Output. The canvas dims inactive nodes and wires (`Derived.inactive`).
 - **Muxer slots** always end with one spare slot. After adding or removing wires to an Output, call `normalizeMuxerSlots`.
 - **Image sequence outputs:** `.png` / `.tif` / `.dpx` / `.exr` / `.jpg` … resolve to the `image2` muxer (`EXT_FORMAT` in `src/validation/compat.ts`).
   - They carry video only, and the encoder must match the extension (`checkImageCodec`, `IMAGE_EXT_CODEC`).

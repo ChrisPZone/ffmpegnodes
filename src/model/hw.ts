@@ -10,6 +10,7 @@ import { getPads, nodeTitle, PARAMS_PAD, parseInputPad } from "../nodes/defs";
 import { filterDefOf } from "../nodes/defs/generic";
 import type { GNode, Graph, InputNodeData, ResolvedEncoderData } from "./types";
 import { resolveEncoders } from "./encoders";
+import { activeGraph } from "./active";
 
 export const isGpuEncoder = (codec: string) => /_nvenc$/.test(codec);
 
@@ -50,7 +51,8 @@ function gpuConsumer(t: GNode): { ok: true; name: string } | { ok: false; blocke
  * Inputs without hwaccel cuda are absent.
  */
 export function gpuResidency(graph: Graph): Map<string, Residency> {
-  const g = resolveEncoders(graph);
+  // a disabled Output's encoder must not keep frames off the GPU for the others
+  const g = activeGraph(resolveEncoders(graph));
   const nodes = new Map(g.nodes.map((n) => [n.id, n]));
   const out = new Map<string, Residency>();
 
