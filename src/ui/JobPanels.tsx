@@ -5,6 +5,7 @@ import { useGraph, type JobState } from "../store/graph";
 import { deviceLabel, deviceStages, type Device } from "../model/devices";
 import { describeStream, fmtBytes, fmtDuration, splitPath, timeLeft } from "./jobInfo";
 import { cancelRun } from "./run";
+import { CopyButton } from "./CopyButton";
 
 const WIDTH = 460;
 
@@ -202,56 +203,12 @@ function FileList({ label, paths }: { label: string; paths: string[] }) {
               <div className="job-file-dir">{dir ? <bdi>{dir}</bdi> : " "}</div>
               <div className="job-file-name">{name}</div>
             </div>
-            <CopyButton text={p} />
+            <CopyButton text={p} title="Copy full path" />
           </div>
         );
       })}
     </div>
   );
-}
-
-function CopyButton({ text }: { text: string }) {
-  const [done, setDone] = useState(false);
-  return (
-    <button
-      className="icon copy"
-      title="Copy full path"
-      onClick={async () => {
-        if (await copyText(text)) {
-          setDone(true);
-          setTimeout(() => setDone(false), 1200);
-        } else useGraph.getState().showToast("Could not copy to the clipboard.");
-      }}
-    >
-      {done ? (
-        <svg viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" strokeWidth="1.8" />
-        </svg>
-      ) : (
-        <svg viewBox="0 0 16 16" aria-hidden="true">
-          <rect x="5" y="5" width="8.5" height="8.5" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.3" />
-          <path d="M3 10.5V3.5A1 1 0 0 1 4 2.5h6.5" fill="none" stroke="currentColor" strokeWidth="1.3" />
-        </svg>
-      )}
-    </button>
-  );
-}
-
-/** Clipboard API, with the old textarea + execCommand way as a fallback when it is not allowed. */
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.style.cssText = "position:fixed;opacity:0;pointer-events:none";
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand("copy");
-    ta.remove();
-    return ok;
-  }
 }
 
 function frameNote(j: JobState): string | undefined {

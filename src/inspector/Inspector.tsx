@@ -7,6 +7,7 @@ import type { EncoderNodeData, EncoderParamsNodeData, FilterNodeData, GNode, Inp
 import { openPreview, renderPreview, usePreviews } from "../ui/previews";
 import { PreviewTimeInput, previewTimeHelp } from "../ui/PreviewDialog";
 import { defaultFlavor, formatCommand } from "../serializer/shellQuote";
+import { CopyButton } from "../ui/CopyButton";
 import { encoderDefaults, findPad, newEncoderParamsData, nodeTitle } from "../nodes/defs";
 import { ENCODERS, encoderParamDocRef, getEncoderSchema, isParamVisible, withDefaults, type EncoderParamDef } from "../nodes/defs/encoders";
 import { paramDocRef } from "../nodes/defs/filters";
@@ -733,7 +734,10 @@ function PreviewInspector({ id, d }: { id: string; d: PreviewNodeData }) {
       {img?.width ? <p className="muted small">{img.width}×{img.height}{img.time ? ` · at ${img.time}` : ""}</p> : null}
       {img?.args && (
         <Section title="Preview command" collapsed>
-          <pre className="preview-command">{formatCommand("ffmpeg", img.args, defaultFlavor())}</pre>
+          <div className="preview-command-box">
+            <pre className="preview-command">{formatCommand("ffmpeg", img.args, defaultFlavor())}</pre>
+            <CopyButton text={formatCommand("ffmpeg", img.args, defaultFlavor())} title="Copy command" />
+          </div>
         </Section>
       )}
     </>
