@@ -4,6 +4,7 @@ import { useGraph, type JobState } from "../store/graph";
 import { RUN_PREFIX } from "./derived";
 import { OutputInfoParser, parseProgress } from "./jobInfo";
 import { jobDevices, usesNvidiaGpu } from "../model/devices";
+import { cancelAllPreviews } from "./previews";
 
 const MAX_LOG = 3000;
 let seq = 0;
@@ -90,6 +91,7 @@ const anyRunning = () => useGraph.getState().jobs.some((j) => j.running);
 /** Before the app closes with jobs running: ask, then stop them and wait (up to 5 s) for ffmpeg to finish the files. */
 export function installCloseGuard() {
   void ipc.guardWindowClose(async () => {
+    cancelAllPreviews();
     const running = useGraph.getState().jobs.filter((j) => j.running);
     if (running.length === 0) return true;
     const ok = await ipc.confirmDialog(`${running.length === 1 ? "A job is" : `${running.length} jobs are`} still running. Stop and quit?`, {

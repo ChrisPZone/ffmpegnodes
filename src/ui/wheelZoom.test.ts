@@ -26,3 +26,12 @@ describe("wheel zoom", () => {
     expect(zoomAt({ x: 0, y: 0, zoom: 1 }, -1, 0, 0, 0).zoom).toBeCloseTo(1.1);
   });
 });
+
+describe("zoomAt limits", () => {
+  it("clamps to custom limits", () => {
+    const v = { x: 0, y: 0, zoom: 1 };
+    expect(zoomAt(v, -30, 30, 0, 0, { min: 0.02, max: 32 }).zoom).toBe(32);
+    expect(zoomAt(v, 30, 30, 0, 0, { min: 0.02, max: 32 }).zoom).toBeCloseTo(0.02);
+    expect(zoomAt(v, -30, 30, 0, 0).zoom).toBe(MAX_ZOOM);
+  });
+});

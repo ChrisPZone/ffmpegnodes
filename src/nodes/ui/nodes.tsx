@@ -1,7 +1,8 @@
 import { useConnection, type NodeProps } from "@xyflow/react";
 import { useEffect, type ReactNode } from "react";
 import { PARAMS_PAD, resolveEncoder } from "../../model/encoders";
-import type { EncoderNodeData, EncoderParamsNodeData, EncoderSettings, FilterNodeData, InputNodeData, Media, MuxerNodeData, PadDef } from "../../model/types";
+import type { EncoderNodeData, EncoderParamsNodeData, EncoderSettings, FilterNodeData, InputNodeData, Media, MuxerNodeData, PadDef, PreviewNodeData } from "../../model/types";
+import { openPreview, renderPreview, usePreviews } from "../../ui/previews";
 import { useGraph, type AppNode } from "../../store/graph";
 import { resolveFormat } from "../../validation/compat";
 import { findPad, getPads, groupInputPads, nodeMedia, nodeTitle, type InputPadGroupId } from "../defs";
@@ -218,4 +219,42 @@ function MuxerNode({ id, data, selected }: NodeProps<AppNode>) {
   );
 }
 
-export const nodeTypes = { "ff-input": InputNode, "ff-filter": FilterNode, "ff-encparams": EncoderParamsNode, "ff-encoder": EncoderNode, "ff-muxer": MuxerNode };
+function PreviewNode({ id, data, selected }: NodeProps<AppNode>) {
+  const d = data as PreviewNodeData;
+  const img = usePreviews((s) => s.byId[id]);
+  const pads = getPads({ id, position: { x: 0, y: 0 }, data: d });
+  const busy = img?.status === "rendering";
+  const caption = img?.width ? `${img.width}×${img.height}${img.time ? ` · at ${img.time}` : ""}` : "";
+  return (
+    <NodeShell
+      id={id}
+      title="Preview"
+      media="video"
+      selected={selected}
+      inputs={pads.inputs}
+      outputs={[]}
+      headerExtra={
+        <button className="icon small nodrag" title="Render again" aria-label="Render again" disabled={busy} onClick={(e) => (e.stopPropagation(), void renderPreview(id, true))}>
+          ↻
+        </button>
+      }
+    >
+      <button
+        type="button"
+        className={`preview-thumb checker nodrag ${busy ? "busy" : ""}`}
+        title={img?.url ? "Open the viewer" : undefined}
+        onClick={() => img?.url && openPreview(id)}
+      >
+        {img?.url ? <img src={img.url} alt="Preview frame" draggable={false} /> : <span className="muted small">{busy ? "" : d.auto ? "No frame yet" : "Click ↻ to render"}</span>}
+        {busy && <span className="preview-spinner" aria-label="Rendering" />}
+      </button>
+      {img?.status === "error" ? (
+        <div className="small error-text preview-msg" title={img.error}>{img.error}</div>
+      ) : (
+        <div className="muted small preview-msg">{busy ? "rendering…" : caption || (d.time ? `at ${d.time}` : "first frame")}</div>
+      )}
+    </NodeShell>
+  );
+}
+
+export const nodeTypes = { "ff-input": InputNode, "ff-filter": FilterNode, "ff-encparams": EncoderParamsNode, "ff-encoder": EncoderNode, "ff-muxer": MuxerNode, "ff-preview": PreviewNode };

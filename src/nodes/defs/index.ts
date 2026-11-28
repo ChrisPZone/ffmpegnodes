@@ -14,6 +14,7 @@ import {
   type NodeData,
   type PadDef,
   type PadType,
+  type PreviewNodeData,
   type StreamInfo,
 } from "../../model/types";
 import { DEFAULT_CODEC, getEncoderSchema } from "./encoders";
@@ -138,8 +139,13 @@ export function getPads(node: GNode): NodePads {
         inputs: d.slots.map((s, i) => ({ id: s.id, label: `stream ${i}`, type: { domain: "packets", media: "any" } })),
         outputs: [],
       };
+    case "preview":
+      return { inputs: [{ id: PREVIEW_PAD, label: "frames", type: { domain: "frames", media: "video" } }], outputs: [] };
   }
 }
+
+/** The frames pad of a Preview node. */
+export const PREVIEW_PAD = "in";
 
 export function findPad(node: GNode | undefined, padId: string | null | undefined, side: "source" | "target"): PadDef | undefined {
   if (!node || !padId) return undefined;
@@ -159,6 +165,7 @@ export function nodeMedia(d: NodeData): Media | undefined {
     return m === "av" ? undefined : m;
   }
   if (d.kind === "encoder" || d.kind === "encparams") return d.media;
+  if (d.kind === "preview") return "video";
   return undefined;
 }
 
@@ -174,6 +181,8 @@ export function nodeTitle(d: NodeData): string {
       return `${d.media[0].toUpperCase()}${d.media.slice(1)} Encoder Parameters`;
     case "muxer":
       return "Output";
+    case "preview":
+      return "Preview";
   }
 }
 
@@ -211,6 +220,10 @@ export function newMuxerData(path = ""): MuxerNodeData {
     slots: [{ id: "s0", language: "", title: "", disposition: "", tag: "" }],
     nextSlot: 1,
   };
+}
+
+export function newPreviewData(): PreviewNodeData {
+  return { kind: "preview", time: "", auto: true };
 }
 
 /**

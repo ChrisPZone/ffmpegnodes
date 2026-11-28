@@ -269,7 +269,23 @@ export interface MuxerNodeData {
   [k: string]: unknown;
 }
 
-export type NodeData = InputNodeData | FilterNodeData | EncoderParamsNodeData | EncoderNodeData | MuxerNodeData;
+/** Shows one frame of the graph at its pad, rendered by ffmpeg (see serializer/preview.ts). */
+export interface PreviewNodeData {
+  kind: "preview";
+  /** Where to grab the frame, -ss syntax ("00:03:45", "55"); "" = first frame. Added to each Input's own -ss. */
+  time: string;
+  /** Re-render when the command changes. */
+  auto: boolean;
+  [k: string]: unknown;
+}
+
+export type NodeData =
+  | InputNodeData
+  | FilterNodeData
+  | EncoderParamsNodeData
+  | EncoderNodeData
+  | MuxerNodeData
+  | PreviewNodeData;
 export type NodeKind = NodeData["kind"];
 
 /** Minimal graph shape: structurally compatible with React Flow nodes/edges. */

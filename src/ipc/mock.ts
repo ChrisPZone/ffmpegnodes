@@ -89,6 +89,18 @@ export const mockBackend = {
       { index: 1, name: "NVIDIA RTX A2000 (mock)" },
     ];
   },
+  /** A test card instead of an ffmpeg frame: size from a scale= in the filtergraph, -ss and the filters printed on it. */
+  async frame(key: string, args: string[]): Promise<Blob> {
+    mockFrameCancels.get(key)?.();
+    const cancelled = new Promise<never>((_, reject) => mockFrameCancels.set(key, () => reject(new Error("cancelled"))));
+    await Promise.race([new Promise((r) => setTimeout(r, 350)), cancelled]);
+    mockFrameCancels.delete(key);
+    return mockFrame(args);
+  },
+  cancelFrame(key: string) {
+    mockFrameCancels.get(key)?.();
+    mockFrameCancels.delete(key);
+  },
   async letterbox(height: number) {
     await new Promise((r) => setTimeout(r, 600));
     const bar = Math.round((height * 0.13) / 2) * 2; // 1080 → 140
@@ -180,4 +192,44 @@ function mockOutputLog(args: string[]): string[] {
   }
   lines.push("Press [q] to stop, [?] for help");
   return lines;
+}
+
+const mockFrameCancels = new Map<string, () => void>();
+
+async function mockFrame(args: string[]): Promise<Blob> {
+  const fc = args[args.indexOf("-filter_complex") + 1] ?? "";
+  const scale = /scale(?:_cuda)?=(\d+):(-?\d+)/.exec(args.includes("-filter_complex") ? fc : "");
+  let w = 1920;
+  let h = 1080;
+  if (scale) {
+    w = Number(scale[1]);
+    h = Number(scale[2]) > 0 ? Number(scale[2]) : Math.round((1080 * w) / 1920 / 2) * 2;
+  }
+  const ss = args.includes("-ss") ? args[args.indexOf("-ss") + 1] : "0";
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const g = c.getContext("2d")!;
+  const grad = g.createLinearGradient(0, 0, w, h);
+  grad.addColorStop(0, "#1d3557");
+  grad.addColorStop(0.5, "#457b9d");
+  grad.addColorStop(1, "#e9c46a");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, w, h);
+  g.strokeStyle = "rgba(255,255,255,.25)";
+  g.lineWidth = 1;
+  const step = Math.max(8, Math.round(w / 32));
+  for (let x = 0.5; x < w; x += step) g.strokeRect(x, -1, 0, h + 2);
+  for (let y = 0.5; y < h; y += step) g.strokeRect(-1, y, w + 2, 0);
+  // a few single-pixel dots to look at with zoom
+  g.fillStyle = "#fff";
+  for (let i = 0; i < 6; i++) g.fillRect(Math.round(w / 2) + i * 2, Math.round(h / 2), 1, 1);
+  g.fillStyle = "#fff";
+  g.font = `bold ${Math.max(12, Math.round(h / 12))}px sans-serif`;
+  g.textBaseline = "top";
+  g.fillText(`mock frame  ${w}×${h}`, step, step);
+  g.font = `${Math.max(10, Math.round(h / 24))}px monospace`;
+  g.fillText(`-ss ${ss}`, step, step + h / 8);
+  g.fillText(fc ? fc.slice(0, 80) : "(no filters)", step, step + h / 8 + h / 18);
+  return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error("toBlob failed"))), "image/png"));
 }

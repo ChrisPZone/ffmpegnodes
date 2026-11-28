@@ -1,5 +1,6 @@
 mod ffmpeg;
 mod letterbox;
+mod preview;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -14,6 +15,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Jobs::default())
+        .manage(preview::Previews::default())
         .invoke_handler(tauri::generate_handler![
             ffmpeg::get_capabilities,
             ffmpeg::probe_file,
@@ -22,6 +24,8 @@ pub fn run() {
             letterbox::detect_letterbox,
             ffmpeg::run_job,
             ffmpeg::cancel_job,
+            preview::render_frame,
+            preview::cancel_frame,
             ffmpeg::read_text_file,
             ffmpeg::write_text_file,
             ffmpeg::list_dir,

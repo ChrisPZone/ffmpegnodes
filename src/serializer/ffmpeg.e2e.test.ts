@@ -6,11 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { GEdge, GNode, Graph, MuxerNodeData, NodeData, ProbeResult } from "../model/types";
-import { newFilterData, newInputData, newMuxerData, normalizeMuxerSlots } from "../nodes/defs";
+import { newFilterData, newInputData, newMuxerData, newPreviewData, normalizeMuxerSlots } from "../nodes/defs";
 import { genericDef, newGenericFilterData, offerGeneric, parseFilterHelp, parseIo } from "../nodes/defs/generic";
 import { negotiate } from "../validation/negotiate";
 import { validate } from "../validation/diagnostics";
 import { serialize } from "./index";
+import { previewCommand } from "./preview";
 import { detectSequence, inputDemuxArgs } from "../model/sequence";
 import { encoder, pushNode } from "../test/fixtures";
 import { buildRecodeGraph, defaultChoices, type WizardChoices } from "../wizard/build";
@@ -569,5 +570,48 @@ describe.skipIf(!ENABLED)("real ffmpeg", () => {
     expect(p.streams).toHaveLength(2);
     expect(p.streams[0]).toMatchObject({ media: "video", codec: "hevc", width: 320, height: 240, fps: "25" });
     expect(p.streams[1]).toMatchObject({ media: "audio", codec: "flac", sampleRate: 48000, channels: "mono" });
+  });
+  describe("preview frames", () => {
+    /** Runs a preview command; returns the PNG size and bytes. */
+    const renderPng = (args: string[]) => {
+      const r = spawnSync("ffmpeg", args, { maxBuffer: 256 * 1024 * 1024 });
+      if (r.status !== 0) throw new Error(`preview failed:
+${r.stderr.toString().slice(-2000)}`);
+      const b = r.stdout as Buffer;
+      expect(b.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+      return { width: b.readUInt32BE(16), height: b.readUInt32BE(20), bytes: b };
+    };
+    const previewOf = (time: string, gpu = false) => {
+      const g = new G();
+      const inp = g.add({ ...newInputData(sample), probe: sampleProbe, options: { ...newInputData("").options, ...(gpu ? { hwaccel: "cuda" } : {}) } });
+      const sc = g.add({ ...newFilterData(gpu ? "scale_cuda" : "scale"), params: gpu ? { w: "640", h: "-2", format: "", interp_algo: "" } : { w: "640", h: "-2", flags: "" } });
+      g.link(inp, "f0", sc, "in");
+      const p = g.add({ ...newPreviewData(), time });
+      g.edges.push({ id: "pv", source: sc, sourceHandle: "out", target: p, targetHandle: "in" });
+      return previewCommand(g.graph, p);
+    };
+
+    it("renders one PNG of the scaled frame to stdout, at a seek time", () => {
+      const first = previewOf("");
+      const later = previewOf("2.5");
+      expect(first.error).toBeUndefined();
+      const a = renderPng(first.args);
+      const b = renderPng(later.args);
+      expect([a.width, a.height]).toEqual([640, 360]);
+      expect([b.width, b.height]).toEqual([640, 360]);
+      expect(a.bytes.equals(b.bytes)).toBe(false); // testsrc2 moves
+    });
+
+    it("gives no frame past the end of the input", () => {
+      const r = spawnSync("ffmpeg", previewOf("10").args);
+      expect(r.stdout.length).toBe(0);
+    });
+
+    it.skipIf(!process.env.FFMPEG_E2E_NVENC)("downloads CUDA frames for the PNG", () => {
+      const c = previewOf("1", true);
+      expect(c.args).toContain("-hwaccel_output_format");
+      const png = renderPng(c.args);
+      expect([png.width, png.height]).toEqual([640, 360]);
+    });
   });
 });

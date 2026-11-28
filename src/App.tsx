@@ -7,6 +7,8 @@ import { Canvas } from "./ui/Canvas";
 import { DerivedProvider } from "./ui/derived";
 import { JobPanels } from "./ui/JobPanels";
 import { installCloseGuard } from "./ui/run";
+import { startPreviews } from "./ui/previews";
+import { PreviewDialogHost } from "./ui/PreviewDialog";
 import { Palette } from "./ui/palette";
 import { Toolbar } from "./ui/Toolbar";
 
@@ -15,6 +17,7 @@ export function initApp() {
   if (!restoreAutosave()) starterGraph();
   void useGraph.getState().loadCaps();
   startAutosave();
+  startPreviews();
   installCloseGuard();
 }
 
@@ -54,6 +57,7 @@ export function App() {
             <Inspector />
           </div>
           <JobPanels />
+          <PreviewDialogHost />
           {toast && <div className="toast">{toast}</div>}
         </div>
       </DerivedProvider>

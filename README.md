@@ -17,6 +17,7 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
 - **?** help for every filter, encoder and option, from the official ffmpeg docs (works offline)
 - Checks before running: formats along each wire, container compatibility, one-click fixes
 - Automatic letterbox detection and crop
+- Preview nodes: see one frame at any point of the graph, with zoom and pan
 - Wizard that builds a complete recode graph in four steps
 - Live command preview, copyable for PowerShell or other shells
 - Parallel jobs, each with progress, speed, time left and GPU/CPU per stage
@@ -60,6 +61,7 @@ Built with Tauri 2 (Rust) and React.
   - **Output file:** container, stream order, per-stream language, title and disposition.
     - **Enabled switch** (on the node and in the Inspector): a disabled Output is left out of the command, together with the nodes that only feed it, which are dimmed. Handy for a quick test Output next to the real ones.
     - **Image sequences:** name the output like `frames_%05d.png` (or `.tif`, `.dpx`, `.exr`, `.jpg`) and pick the matching encoder under "Image sequences": 16-bit PNG/TIFF, 10-bit DPX, float EXR or JPEG. Set the first frame number, or write a single image. 10-bit video stays 10-bit unless you choose an 8-bit format, and the Problems list says so.
+  - **Preview:** wire any video frames pad into it to see one frame of the graph at that point. ffmpeg renders just the nodes upstream of it. Click the thumbnail for a viewer with wheel zoom, drag to pan, and Fit / 50% / 1× / 2× / 4× (1× is one image pixel per screen pixel). Set the time in the Inspector, e.g. `00:03:45` or `55`. It re-renders shortly after the graph changes; switch that off for heavy graphs. Previews are not part of the command.
 - **Codecs:** libx264/libx265, SVT-AV1 (AV1 on the CPU), VP9 (libvpx) and ProRes (prores_ks); NVIDIA NVENC (H.264, HEVC, AV1) with GPU selection; AAC, libfdk_aac, Opus, MP3, AC-3, E-AC-3, FLAC, ALAC and PCM (16/24-bit, 32-bit float); mov_text, srt, ass and WebVTT; plus stream copy.
 - **GPU pipeline:** CUDA decoding, Scale (CUDA), then nvenc. Frames stay on the GPU whenever every step can use them.
 - **Checks before running:**
@@ -144,6 +146,7 @@ cd src-tauri && cargo test
 | `src/ipc/` | typed Tauri bridge and the browser mock |
 | `src-tauri/src/ffmpeg.rs` | runs ffprobe/ffmpeg (argument lists only, never a shell), streams `-progress`, cancel, GPU list, filter help, folder listing |
 | `src-tauri/src/letterbox.rs` | black-bar detection on sampled frames |
+| `src-tauri/src/preview.rs` | renders one Preview frame to memory (PNG on stdout), cancellable per node |
 
 ## Contributing
 

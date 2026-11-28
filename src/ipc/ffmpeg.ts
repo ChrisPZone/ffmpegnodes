@@ -56,6 +56,21 @@ export async function detectLetterbox(
   return invoke<LetterboxResult>("detect_letterbox", { ffmpegPath: opt(s.ffmpegPath), ...req });
 }
 
+/**
+ * Run a preview command (see serializer/preview.ts) and return the PNG it writes to stdout.
+ * A newer call with the same `key` cancels the running one, which then rejects with "cancelled".
+ */
+export async function renderFrame(key: string, args: string[], s: Settings): Promise<Blob> {
+  if (!isTauri()) return mockBackend.frame(key, args);
+  const bytes = await invoke<ArrayBuffer>("render_frame", { key, args, ffmpegPath: opt(s.ffmpegPath) });
+  return new Blob([bytes], { type: "image/png" });
+}
+
+export async function cancelFrame(key: string): Promise<void> {
+  if (!isTauri()) return mockBackend.cancelFrame(key);
+  await invoke("cancel_frame", { key });
+}
+
 export interface JobHandlers {
   onProgress: (values: Record<string, string>) => void;
   onLog: (line: string) => void;

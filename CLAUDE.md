@@ -66,6 +66,12 @@ ffmpegnodes: a Tauri 2 + React 19 + React Flow (@xyflow/react) node editor that 
   - `detectSequence` / `sequenceFromPattern` find the pattern, range and missing frames from a folder listing (Rust `list_dir`). The Inspector offers "Use sequence" for a numbered image file and stores the result in the Input's `sequence`.
   - `inputDemuxArgs(options)` is the one list of image2 options (`-framerate`, `-start_number`, …). The serializer puts it before `-i`, and `probeInput` and letterbox detection pass the same list to ffprobe/ffmpeg, so they read the same frames. Add new demuxer options there, not in one caller.
   - The EXR decoder's `-apply_trc` was removed from FFmpeg, so it is not offered.
+- **Preview nodes** (`kind: "preview"`): a sink with one video frames pad `in`. They are not Outputs: `serialize`, `validate`, `activeGraph` and devices ignore them.
+  - `previewCommand(g, id)` (`src/serializer/preview.ts`) builds a throw-away graph: Outputs and Previews are dropped, a PNG encoder + `pipe:1` image2pipe Output is wired to the preview's source pad, and the normal `serialize` runs on it. Add preview-specific behaviour there, not in `serialize`.
+  - The preview time is added to each Input's own `-ss` and taken off its `-t` (fast input seek). Single still images are not seeked.
+  - Rust `render_frame` returns the PNG bytes as a raw IPC response; no temp files. Processes are keyed `window:node` (`src/ui/previews.ts`), and a newer render with the same key kills the old one.
+  - Images live in `usePreviews` (`src/ui/previews.ts`), never in node data, so they are not saved. `startPreviews` re-renders auto Previews 500 ms after a change, only when the command changed.
+  - The viewer's zoom math is in `src/ui/imageView.ts`; "1×" is one image pixel per device pixel.
 - **Devices** (GPU/CPU per stage and stream): `jobDevices(graph, ser)` in `src/model/devices.ts` derives them from the rules in `src/model/hw.ts`.
   - An unset CUDA device is GPU 0; nvenc without `gpu` is "auto".
   - Per-stream devices follow `ser.outputs[k].streams`, which is in `-map` order (ffmpeg's `#file:index`).

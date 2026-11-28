@@ -169,7 +169,7 @@ describe("palette search", () => {
     const keys = paletteSections().flatMap((s) => s.items.map((i) => i.key));
     expect(keys.sort()).toEqual(PALETTE_ITEMS.map((i) => i.key).sort());
     expect(paletteSections().every((s) => DEFAULT_OPEN.has(s.id) || s.items.length)).toBe(true);
-    expect(paletteSections()[0]).toMatchObject({ title: "Input / Output", items: ["input", "encoder:video", "encoder:audio", "encoder:subtitle", "encparams:video", "encparams:audio", "encparams:subtitle", "muxer"].map((key) => ({ key })) });
+    expect(paletteSections()[0]).toMatchObject({ title: "Input / Output", items: ["input", "encoder:video", "encoder:audio", "encoder:subtitle", "encparams:video", "encparams:audio", "encparams:subtitle", "muxer", "preview"].map((key) => ({ key })) });
     expect(paletteSections().some((s) => s.id === "output" || s.id === "encoders")).toBe(false);
   });
 
@@ -181,6 +181,9 @@ describe("palette search", () => {
     expect(ok).toContain("filter:concat"); // has audio segment pads
     expect(ok).not.toContain("filter:scale");
     expect(ok).not.toContain("muxer");
+    expect(ok).not.toContain("preview");
+    const videoFrames = { side: "source" as const, type: { domain: "frames" as const, media: "video" as const } };
+    expect(PALETTE_ITEMS.filter((it) => matchingPad(it.spec, videoFrames) !== undefined).map((i) => i.key)).toContain("preview");
     const packets = { side: "source" as const, type: { domain: "packets" as const, media: "video" as const } };
     expect(PALETTE_ITEMS.filter((it) => matchingPad(it.spec, packets) !== undefined).map((i) => i.key)).toEqual(["muxer"]);
     // dragging backwards from an encoder's input: anything producing video frames

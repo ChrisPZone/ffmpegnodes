@@ -24,11 +24,24 @@ export function wheelNotches(deltaY: number, deltaMode: number): number {
 
 /**
  * Viewport after zooming by `notches` (positive = out, like deltaY) around the point
- * (px, py) in pane coordinates, which stays where it is on screen.
+ * (px, py) in pane coordinates, which stays where it is on screen. The zoom stays within
+ * `limits` (the canvas range by default).
  */
-export function zoomAt(v: Viewport, notches: number, stepPercent: number, px: number, py: number): Viewport {
+export function zoomAt(
+  v: Viewport,
+  notches: number,
+  stepPercent: number,
+  px: number,
+  py: number,
+  limits: { min: number; max: number } = { min: MIN_ZOOM, max: MAX_ZOOM },
+): Viewport {
   const step = Math.max(ZOOM_STEP_RANGE.min, Math.min(ZOOM_STEP_RANGE.max, stepPercent || DEFAULT_ZOOM_STEP)) / 100;
-  const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, v.zoom * Math.pow(1 + step, -notches)));
+  const zoom = Math.max(limits.min, Math.min(limits.max, v.zoom * Math.pow(1 + step, -notches)));
+  return zoomTo(v, zoom, px, py);
+}
+
+/** Viewport at `zoom`, keeping the point (px, py) where it is on screen. */
+export function zoomTo(v: Viewport, zoom: number, px: number, py: number): Viewport {
   const k = zoom / v.zoom;
   return { x: px - (px - v.x) * k, y: py - (py - v.y) * k, zoom };
 }

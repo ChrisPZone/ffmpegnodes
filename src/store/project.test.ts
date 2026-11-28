@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { autosaveStore, parseProject } from "./graph";
+import { newPreviewData } from "../nodes/defs";
+import { autosaveStore, parseProject, toProject } from "./graph";
 
 const file = (app: string) => JSON.stringify({ app, version: 1, nodes: [], edges: [] });
 
@@ -14,6 +15,13 @@ describe("project files", () => {
     const old = { kind: "input", path: "a.mkv", options: { ss: "5", t: "", hwaccel: "", hwaccel_device: "", gpuFrames: "auto", threads: "", r: "" } };
     const p = parseProject(JSON.stringify({ app: "ffmpegnodes", version: 1, nodes: [{ id: "i", position: { x: 0, y: 0 }, data: old }], edges: [] }));
     expect(p.nodes[0].data).toMatchObject({ options: { ss: "5", framerate: "", start_number: "", pattern_type: "", loop: "" } });
+  });
+
+  it("saves a Preview node's settings, never its image", () => {
+    const data = { ...newPreviewData(), time: "55", auto: false };
+    const text = JSON.stringify(toProject([{ id: "p", position: { x: 0, y: 0 }, data }] as never, []));
+    expect(text).not.toMatch(/blob:|url/);
+    expect(parseProject(text).nodes[0].data).toEqual({ kind: "preview", time: "55", auto: false });
   });
 });
 

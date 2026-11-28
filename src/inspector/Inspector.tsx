@@ -3,7 +3,10 @@ import { OUTPUT_FILTERS, pickOpenFile, pickSaveFile } from "../ipc/ffmpeg";
 import { describeFormat, formatFromStream } from "../model/format";
 import { encoderOnGpuFrames, gpuResidency, isGpuEncoder, upstreamInput } from "../model/hw";
 import { encodersUsing, paramsNodeOf, PARAMS_PAD, resolveEncoder } from "../model/encoders";
-import type { EncoderNodeData, EncoderParamsNodeData, FilterNodeData, GNode, InputNodeData, InputOptions, Media, MuxerNodeData, MuxSlot, NodeData } from "../model/types";
+import type { EncoderNodeData, EncoderParamsNodeData, FilterNodeData, GNode, InputNodeData, InputOptions, Media, MuxerNodeData, MuxSlot, NodeData, PreviewNodeData } from "../model/types";
+import { openPreview, renderPreview, usePreviews } from "../ui/previews";
+import { PreviewTimeInput, previewTimeHelp } from "../ui/PreviewDialog";
+import { defaultFlavor, formatCommand } from "../serializer/shellQuote";
 import { encoderDefaults, findPad, newEncoderParamsData, nodeTitle } from "../nodes/defs";
 import { ENCODERS, encoderParamDocRef, getEncoderSchema, isParamVisible, withDefaults, type EncoderParamDef } from "../nodes/defs/encoders";
 import { paramDocRef } from "../nodes/defs/filters";
@@ -80,6 +83,8 @@ function NodeInspector({ id, data }: { id: string; data: NodeData }) {
       return <EncoderInspector id={id} d={data} />;
     case "muxer":
       return <MuxerInspector id={id} d={data} />;
+    case "preview":
+      return <PreviewInspector id={id} d={data} />;
   }
 }
 
@@ -701,6 +706,36 @@ function MuxerInspector({ id, d }: { id: string; d: MuxerNodeData }) {
       <Section title="Global metadata" collapsed={d.metadata.length === 0}>
         <KVTable rows={d.metadata} onChange={(metadata) => update({ metadata })} keyPlaceholder="title" valuePlaceholder="My movie" />
       </Section>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- preview
+
+function PreviewInspector({ id, d }: { id: string; d: PreviewNodeData }) {
+  const update = useUpdate<PreviewNodeData>(id);
+  const img = usePreviews((s) => s.byId[id]);
+  const busy = img?.status === "rendering";
+  return (
+    <>
+      <p className="muted small">Shows one frame of the video at the wire it is connected to. It is not part of the command.</p>
+      <Field label="Time" hint="Added to each Input's start (-ss). Filters that shift time (trim, setpts) are not taken into account. Empty: the first frame." help={previewTimeHelp}>
+        <PreviewTimeInput id={id} time={d.time} />
+      </Field>
+      <Field label="Render automatically" hint="Renders again shortly after the graph changes">
+        <Toggle checked={d.auto} onChange={(auto) => update({ auto })} label="Render automatically" />
+      </Field>
+      <div className="row">
+        <button onClick={() => void renderPreview(id, true)} disabled={busy}>{busy ? "Rendering…" : "Render"}</button>
+        <button onClick={() => openPreview(id)} disabled={!img?.url}>Open viewer</button>
+      </div>
+      {img?.status === "error" && <p className="error-text small">{img.error}</p>}
+      {img?.width ? <p className="muted small">{img.width}×{img.height}{img.time ? ` · at ${img.time}` : ""}</p> : null}
+      {img?.args && (
+        <Section title="Preview command" collapsed>
+          <pre className="preview-command">{formatCommand("ffmpeg", img.args, defaultFlavor())}</pre>
+        </Section>
+      )}
     </>
   );
 }

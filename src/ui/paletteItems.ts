@@ -1,6 +1,6 @@
 // Everything the palette and the quick-add popup can create, plus search and pad matching.
 import type { Capabilities, EncoderMedia, NodeData, PadType } from "../model/types";
-import { getPads, newEncoderData, newEncoderParamsData, newFilterData, newInputData, newMuxerData, padsCompatible } from "../nodes/defs";
+import { getPads, newEncoderData, newEncoderParamsData, newFilterData, newInputData, newMuxerData, newPreviewData, padsCompatible } from "../nodes/defs";
 import { FILTERS, type FilterCategory } from "../nodes/defs/filters";
 import { ioMedia, newGenericFilterData, offerGeneric, parseIo } from "../nodes/defs/generic";
 
@@ -11,7 +11,8 @@ export type PaletteSpec =
   | { kind: "generic"; name: string; io: string; description: string }
   | { kind: "encoder"; media: EncoderMedia }
   | { kind: "encparams"; media: EncoderMedia }
-  | { kind: "muxer" };
+  | { kind: "muxer" }
+  | { kind: "preview" };
 
 export function createFromSpec(spec: PaletteSpec): NodeData {
   switch (spec.kind) {
@@ -27,6 +28,8 @@ export function createFromSpec(spec: PaletteSpec): NodeData {
       return newEncoderParamsData(spec.media);
     case "muxer":
       return newMuxerData();
+    case "preview":
+      return newPreviewData();
   }
 }
 
@@ -95,6 +98,7 @@ export const PALETTE_ITEMS: PaletteItem[] = [
     spec: { kind: "encparams", media: m },
   })),
   { key: "muxer", label: "Output file", hint: "mux", section: "input", keywords: ["mux", "save", "container", "mp4", "mkv", "export"], description: "The file to write.", spec: { kind: "muxer" } },
+  { key: "preview", label: "Preview", hint: "one frame", media: "video", section: "input", keywords: ["preview", "viewer", "debug", "frame", "thumbnail", "image", "look"], description: "Shows one frame of the video at the wire it is connected to. Not part of the command.", spec: { kind: "preview" } },
 ];
 
 /** Every filter of this ffmpeg build that has no curated node, as generic items. */
