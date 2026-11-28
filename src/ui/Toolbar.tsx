@@ -77,8 +77,8 @@ export function Toolbar() {
   return (
     <header className="toolbar">
       <span className="brand">ffmpeg<b>nodes</b></span>
+      <button onClick={newWindow} title="Open another ffmpegnodes window with its own graph (Ctrl+Shift+N)">New window</button>
       <button onClick={newProject}>New graph</button>
-      <button onClick={newWindow} title="Open another ffmpegnodes window with its own graph">New window (Ctrl+Shift+N)</button>
       <button onClick={() => setWizardOpen(true)} title="Build a recode graph for one file step by step">Wizard…</button>
       <button onClick={open}>Open…</button>
       <button onClick={() => (projectPath ? save(projectPath) : saveAs())}>Save</button>
