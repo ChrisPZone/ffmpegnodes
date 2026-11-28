@@ -28,6 +28,14 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
 |:---:|
 | *Main Screen & Node Tree* |
 
+| ![GUI Demo](media/GUI_preview-node.png) |
+|:---:|
+| *Preview Nodes* |
+
+| ![GUI Demo](media/GUI_preview-viewer.png) |
+|:---:|
+| *Preview Viewer* |
+
 | ![GUI Demo](media/GUI_parallel-jobs.png) |
 |:---:|
 | *Multiple Parallel Jobs* |
