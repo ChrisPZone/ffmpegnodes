@@ -22,7 +22,7 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
 - Live command preview, copyable for PowerShell or other shells
 - Parallel jobs, each with progress, speed, time left and GPU/CPU per stage
 - Quick-add, duplicate, save/load with autosave
-- Installers for Windows, macOS and Linux
+- Installers for Windows, macOS and Linux, with in-app updates
 
 ♥️ Support this project: https://ko-fi.com/chrispzone ♥️
 
@@ -92,6 +92,7 @@ Built with Tauri 2 (Rust) and React.
   - **Projects:** save and open as `.ffmpegnodes.json`, with autosave.
   - **Windows:** "New window" (Ctrl+Shift+N) opens another window with its own graph, and jobs can run in each. An extra window keeps its graph until it is closed; after a restart, only the main window's graph comes back.
 - **Run:** a live command preview, copyable for PowerShell or other shells; progress, speed and cancel.
+- **Updates:** at start the app checks for a newer release and offers "Update and restart". Settings has "Check for updates". On Linux this works for the AppImage; with the .deb or .rpm, download the new version from GitHub.
 
 ♥️ Support this project: https://ko-fi.com/chrispzone ♥️
 

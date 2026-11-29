@@ -7,6 +7,8 @@ import { statusClass, statusText } from "./JobPanels";
 import { deviceSummary } from "../model/devices";
 import { DEFAULT_ZOOM_STEP, ZOOM_STEP_RANGE } from "./wheelZoom";
 import { WizardDialog } from "../wizard/WizardDialog";
+import { RELEASES_URL } from "../ipc/updater";
+import { checkUpdates, installUpdate, useUpdates } from "./updates";
 
 /** Asks before the graph on the canvas is replaced; true when it is empty or the user agrees. */
 export async function confirmDiscard(): Promise<boolean> {
@@ -28,6 +30,8 @@ export function Toolbar() {
   const projectPath = useGraph((s) => s.projectPath);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const updates = useUpdates();
+  const showUpdate = !missing && !settingsOpen && updates.update && updates.dismissed !== updates.update.version && updates.status !== "latest" && updates.status !== "checking";
 
   const saveAs = async () => {
     const st = useGraph.getState();
@@ -128,6 +132,15 @@ export function Toolbar() {
             <button className="primary" onClick={() => setSettingsOpen(true)}>Set paths in Settings</button>
           </div>
         )}
+        {showUpdate && updates.update && (
+          <div className="update-notice" role="status">
+            {updates.status !== "installing" && (
+              <button className="close" onClick={() => useUpdates.setState({ dismissed: updates.update?.version })} title="Hide" aria-label="Hide">×</button>
+            )}
+            <b>ffmpegnodes {updates.update.version} is available.</b>
+            <UpdateActions />
+          </div>
+        )}
       </span>
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
       {wizardOpen && (
@@ -193,6 +206,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
           {capsError ?? (caps ? `${caps.version} — ${caps.encoders.length} encoders, ${caps.muxers.length} muxers, ${caps.filters.length} filters` : "checking…")}
         </p>
         {ffprobeError && <p className="error-text">{ffprobeError}</p>}
+        <UpdateSection />
         {!ipc.isTauri() && <p className="muted small">Browser mode: ffmpeg is mocked. Run inside Tauri (pnpm tauri dev) for real probing and encoding.</p>}
         <p className="muted small">Not affiliated with or endorsed by the FFmpeg project. FFmpeg is a trademark of Fabrice Bellard.</p>
         <div className="row end">
@@ -209,5 +223,50 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Version line and "Check for updates" in Settings. */
+function UpdateSection() {
+  const { status, current, update } = useUpdates();
+  return (
+    <div className="update-section">
+      <div className="row">
+        <span className="muted small">ffmpegnodes {current ?? ""}</span>
+        <span className="small">
+          {status === "checking" ? "Checking…" : status === "latest" ? "Up to date" : update ? `${update.version} is available` : ""}
+        </span>
+        <span className="spacer" />
+        <button className="small" onClick={() => void checkUpdates()} disabled={status === "checking" || status === "installing"}>
+          Check for updates
+        </button>
+      </div>
+      {(update || status === "error") && <UpdateActions />}
+    </div>
+  );
+}
+
+/** "Update and restart", the download progress, or the error with a link to the release page. */
+function UpdateActions() {
+  const { status, update, progress, error } = useUpdates();
+  if (status === "installing")
+    return (
+      <div className="update-progress" title="Downloading">
+        <span className="fill" style={{ width: `${Math.round((progress ?? 0) * 100)}%` }} />
+        <span>{progress === undefined ? "Downloading…" : progress >= 1 ? "Installing…" : `Downloading ${Math.round(progress * 100)}%`}</span>
+      </div>
+    );
+  return (
+    <>
+      {status === "error" && error && <span className="error-text">{error}</span>}
+      <span className="row">
+        {update && (
+          <button className="primary" onClick={() => void installUpdate()}>
+            Update and restart
+          </button>
+        )}
+        {status === "error" && <button onClick={() => void ipc.openExternal(RELEASES_URL)}>Download from GitHub</button>}
+      </span>
+    </>
   );
 }

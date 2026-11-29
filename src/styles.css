@@ -437,3 +437,12 @@ button.copy svg { width: 14px; height: 14px; display: block; }
 .missing-tools b { color: var(--error); font-size: 13px; padding-right: 16px; }
 .missing-tools .primary { align-self: flex-start; }
 .missing-tools .close { position: absolute; top: 4px; right: 4px; padding: 0 6px; border: none; background: none; color: inherit; font-size: 14px; }
+.update-notice { position: absolute; top: calc(100% + 10px); right: 0; z-index: 50; width: 280px; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 6px; background: var(--panel); font-size: 12px; line-height: 1.4; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
+.update-notice::before { content: ""; position: absolute; top: -6px; right: 10px; width: 10px; height: 10px; background: var(--panel); border-left: 1px solid var(--accent); border-top: 1px solid var(--accent); transform: rotate(45deg); }
+.update-notice b { font-size: 13px; padding-right: 16px; }
+.update-notice .close { position: absolute; top: 4px; right: 4px; padding: 0 6px; border: none; background: none; color: inherit; font-size: 14px; }
+.update-section { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; padding-top: 10px; border-top: 1px solid var(--border); }
+.update-section .row { align-items: center; }
+.update-progress { position: relative; height: 22px; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; display: flex; align-items: center; padding: 0 8px; font-size: 12px; }
+.update-progress .fill { position: absolute; inset: 0 auto 0 0; background: color-mix(in srgb, var(--accent) 35%, transparent); transition: width 0.15s; }
+.update-progress span:last-child { position: relative; }

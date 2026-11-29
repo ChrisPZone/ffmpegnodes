@@ -4,3 +4,5 @@ src-tauri/target
 src-tauri/gen
 *.log
 *.mkv
+# updater signing keys: the private key must never be committed
+*.key

@@ -11,6 +11,7 @@ import { startPreviews } from "./ui/previews";
 import { PreviewDialogHost } from "./ui/PreviewDialog";
 import { Palette } from "./ui/palette";
 import { Toolbar } from "./ui/Toolbar";
+import { startUpdateCheck } from "./ui/updates";
 
 /** Runs once before the first render so React Flow's fitView sees the nodes. */
 export function initApp() {
@@ -19,6 +20,7 @@ export function initApp() {
   startAutosave();
   startPreviews();
   installCloseGuard();
+  startUpdateCheck();
 }
 
 function starterGraph() {

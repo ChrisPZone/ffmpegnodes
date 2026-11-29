@@ -21,6 +21,7 @@ ffmpegnodes: a Tauri 2 + React 19 + React Flow (@xyflow/react) node editor that 
   - `.github/workflows/test.yml` runs typecheck and the tests on pushes to `main`.
   - `.github/dependabot.yml` opens weekly update pull requests for npm, Cargo and GitHub Actions.
   - Contributor docs: `CONTRIBUTING.md`, `SECURITY.md`, the issue forms in `.github/ISSUE_TEMPLATE/` and `.github/pull_request_template.md`. Keep `CONTRIBUTING.md` in line with the commands and conventions here.
+  - In-app updates: `tauri-action` signs the update packages with the `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets and uploads `latest.json` to the draft. The app reads `releases/latest/download/latest.json`, which only resolves once the draft is published. The public key is `plugins.updater.pubkey` in `tauri.conf.json`; a new key pair breaks updates for every installed version. A local `pnpm tauri build` needs the private key, or `--config '{"bundle":{"createUpdaterArtifacts":false}}'`.
   - `release.yml` fails when the bundled ffmpeg docs are from an older FFmpeg major/minor release than the newest one (`scripts/check-filter-docs.mjs`).
 
 ## Architecture rules
@@ -82,6 +83,10 @@ ffmpegnodes: a Tauri 2 + React 19 + React Flow (@xyflow/react) node editor that 
   - An unset CUDA device is GPU 0; nvenc without `gpu` is "auto".
   - A cuda-decoded Input's video reports the NVDEC surface format (`cudaSurfaceFormat`: nv12, p010le …) in `negotiate`, also when its frames are not kept on the GPU, because ffmpeg downloads them in that format. `hw: "cuda"` is set only when they stay resident.
   - Per-stream devices follow `ser.outputs[k].streams`, which is in `-map` order (ffmpeg's `#file:index`).
+- **In-app updates** (`tauri-plugin-updater` + `tauri-plugin-process`):
+  - `src/ipc/updater.ts` wraps check, download/install and relaunch. In the browser preview, `?mockupdate` in the URL offers a fake update.
+  - State is in `useUpdates` (`src/ui/updates.ts`), per window. Only the main window checks at start, quietly; Settings has "Check for updates". The notice next to ⚙ and the Settings section are in `Toolbar.tsx`.
+  - Installing asks first when jobs are running. On errors (e.g. Linux .deb/.rpm, which the updater can't replace) the UI links to the GitHub release page.
 - **Canvas wheel zoom** is the app's own, not React Flow's (`zoomOnScroll` is off).
   - The math is in `src/ui/wheelZoom.ts` and the handler is in `Canvas.tsx`.
   - The step per notch is `settings.zoomStep`. Change it with `setZoomStep`, because `setSettings` also reloads ffmpeg capabilities.

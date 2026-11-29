@@ -15,8 +15,16 @@
     ],
     "security": { "csp": null }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQwQjZEQjk2ODE0RTgyMTMKUldRVGdrNkJsdHUyUU5ZTzl4cWNGRy91M1lyblRlS2h5eE1XM0diYnl3VS9HRFczNU00OU5EeEwK",
+      "endpoints": ["https://github.com/ChrisPZone/ffmpegnodes/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": "all",
     "icon": [
       "icons/32x32.png",

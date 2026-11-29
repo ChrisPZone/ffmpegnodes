@@ -18,6 +18,8 @@ pnpm tauri dev      # desktop app
 pnpm dev            # UI only in a browser, with ffmpeg/ffprobe mocked
 ```
 
+`pnpm tauri build` signs the update packages, so it needs the updater key in `TAURI_SIGNING_PRIVATE_KEY`. Without it, build with `pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'`.
+
 ## Before you open a pull request
 
 ```bash
