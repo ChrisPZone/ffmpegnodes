@@ -36,7 +36,7 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
 
 | ![GUI Demo](media/GUI_preview-viewer.png) |
 |:---:|
-| *Preview Viewer (Big Buck Bunny (c) copyright 2008, Blender Foundation / www.bigbuckbunny.org)* |
+| *Preview Viewer<br> (Big Buck Bunny (c) copyright 2008, Blender Foundation / www.bigbuckbunny.org)* |
 
 | ![GUI Demo](media/GUI_parallel-jobs.png) |
 |:---:|
