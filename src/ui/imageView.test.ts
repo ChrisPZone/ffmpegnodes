@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampPan, cssZoom, fitView, pixelAt, presetView, screenScale } from "./imageView";
+import { clampPan, cssZoom, fitView, pixelAt, presetView, screenScale, thumbSize } from "./imageView";
 
 const img = { width: 1920, height: 1080 };
 const box = { width: 1000, height: 600 };
@@ -40,5 +40,14 @@ describe("imageView", () => {
     expect(pixelAt(v, img, 10, 20)).toEqual({ x: 0, y: 0 });
     expect(pixelAt(v, img, 17.9, 27.9)).toEqual({ x: 1, y: 1 });
     expect(pixelAt(v, img, 5, 20)).toBeUndefined();
+  });
+
+  it("sizes thumbnails with the image's aspect ratio", () => {
+    const max = { width: 176, height: 176 };
+    expect(thumbSize(img, max)).toEqual({ width: 176, height: 99 });
+    expect(thumbSize({ width: 800, height: 800 }, max)).toEqual({ width: 176, height: 176 });
+    expect(thumbSize({ width: 1080, height: 1920 }, max)).toEqual({ width: 99, height: 176 });
+    expect(thumbSize({ width: 32, height: 16 }, max)).toEqual({ width: 176, height: 88 });
+    expect(thumbSize({ width: 1000, height: 10 }, max)).toEqual({ width: 176, height: 8 });
   });
 });

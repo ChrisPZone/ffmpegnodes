@@ -2,6 +2,7 @@ import { useConnection, type NodeProps } from "@xyflow/react";
 import { useEffect, type ReactNode } from "react";
 import { PARAMS_PAD, resolveEncoder } from "../../model/encoders";
 import type { EncoderNodeData, EncoderParamsNodeData, EncoderSettings, FilterNodeData, InputNodeData, Media, MuxerNodeData, PadDef, PreviewNodeData } from "../../model/types";
+import { thumbSize } from "../../ui/imageView";
 import { openPreview, renderPreview, usePreviews } from "../../ui/previews";
 import { useGraph, type AppNode } from "../../store/graph";
 import { resolveFormat } from "../../validation/compat";
@@ -219,6 +220,9 @@ function MuxerNode({ id, data, selected }: NodeProps<AppNode>) {
   );
 }
 
+const THUMB_MAX = { width: 176, height: 176 };
+const THUMB_EMPTY = { width: 176, height: 99 };
+
 function PreviewNode({ id, data, selected }: NodeProps<AppNode>) {
   const d = data as PreviewNodeData;
   const img = usePreviews((s) => s.byId[id]);
@@ -241,11 +245,16 @@ function PreviewNode({ id, data, selected }: NodeProps<AppNode>) {
     >
       <button
         type="button"
-        className={`preview-thumb checker nodrag ${busy ? "busy" : ""}`}
+        className={`preview-thumb nodrag ${busy ? "busy" : ""} ${img?.url ? "" : "empty"}`}
         title={img?.url ? "Open the viewer" : undefined}
         onClick={() => img?.url && openPreview(id)}
       >
-        {img?.url ? <img src={img.url} alt="Preview frame" draggable={false} /> : <span className="muted small">{busy ? "" : d.auto ? "No frame yet" : "Click ↻ to render"}</span>}
+        {img?.url ? (
+          // the frame's own aspect ratio; the checkerboard shows only through transparent pixels
+          <img className="checker" src={img.url} alt="Preview frame" draggable={false} style={img.width && img.height ? thumbSize({ width: img.width, height: img.height }, THUMB_MAX) : THUMB_EMPTY} />
+        ) : (
+          <span className="muted small">{busy ? "" : d.auto ? "No frame yet" : "Click ↻ to render"}</span>
+        )}
         {busy && <span className="preview-spinner" aria-label="Rendering" />}
       </button>
       {img?.status === "error" ? (

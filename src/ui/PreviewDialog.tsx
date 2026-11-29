@@ -143,7 +143,7 @@ function PreviewDialog({ id }: { id: string }) {
         </div>
         <div
           ref={stageRef}
-          className={`preview-stage checker ${dragging ? "dragging" : ""}`}
+          className={`preview-stage ${dragging ? "dragging" : ""}`}
           onPointerDown={(e) => {
             if (e.button !== 0 || !view) return;
             e.currentTarget.setPointerCapture(e.pointerId);
@@ -173,8 +173,9 @@ function PreviewDialog({ id }: { id: string }) {
               src={img!.url}
               alt="Preview frame"
               draggable={false}
-              className={scale >= 2 ? "pixelated" : ""}
-              style={{ width: size.width, height: size.height, transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}
+              className={`checker ${scale >= 2 ? "pixelated" : ""}`}
+              // the checkerboard shows through transparent pixels only; undo the zoom so its squares stay 16 px
+              style={{ width: size.width, height: size.height, transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`, backgroundSize: `${16 / view.zoom}px ${16 / view.zoom}px` }}
             />
           )}
           {!size && <div className="preview-empty muted">{img?.status === "rendering" ? "Rendering…" : img?.error ?? "No frame yet."}</div>}

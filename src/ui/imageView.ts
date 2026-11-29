@@ -61,3 +61,15 @@ export function pixelAt(v: Viewport, img: Size, px: number, py: number): { x: nu
   const y = Math.floor((py - v.y) / v.zoom);
   return x >= 0 && y >= 0 && x < img.width && y < img.height ? { x, y } : undefined;
 }
+
+/** Smallest side of a thumbnail, so very wide or tall frames stay visible. */
+const THUMB_MIN = 8;
+
+/** Thumbnail size with the image's aspect ratio, fitted into `max` (small images are scaled up). */
+export function thumbSize(img: Size, max: Size): Size {
+  const k = Math.min(max.width / img.width, max.height / img.height);
+  return {
+    width: Math.max(THUMB_MIN, Math.round(img.width * k)),
+    height: Math.max(THUMB_MIN, Math.round(img.height * k)),
+  };
+}
