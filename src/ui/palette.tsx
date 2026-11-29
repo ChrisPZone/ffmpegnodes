@@ -147,7 +147,7 @@ export function Palette() {
         )}
       </div>
       <p className="legend">
-        Tab or double-click the canvas to quick-add; drop a wire on empty canvas to add a connected node. Ctrl+D duplicates the selected nodes.
+        Tab or double-click the canvas to quick-add; drop a wire on empty canvas to add a connected node. Ctrl+D duplicates the selected nodes. P adds a Preview.
       </p>
     </aside>
   );

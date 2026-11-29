@@ -9,6 +9,7 @@ import { letterboxOptions, letterboxSource } from "../model/letterbox";
 import { detectSequence, inputDemuxArgs, isImageFile, isSequencePattern, sequenceFromPattern, splitPath, type SequenceInfo } from "../model/sequence";
 import { checkConnection } from "../validation/connections";
 import { duplicateNodes } from "./duplicate";
+import { previewsFor } from "./addPreview";
 import { readStored, storageKey } from "./storage";
 import type { OutStreamInfo, ProgressInfo } from "../ui/jobInfo";
 import type { JobDevices } from "../model/devices";
@@ -71,6 +72,8 @@ interface State {
   addNode: (data: NodeData, position: { x: number; y: number }, opts?: { withParams?: boolean }) => string;
   /** Duplicates the selected nodes (or `ids`) with all settings; the copies become the selection. Returns their ids. */
   duplicate: (opts?: { withInputs?: boolean; ids?: string[] }) => string[];
+  /** Adds a Preview above each selected node (or `ids`) that has a video frames output, wired to it. Returns their ids. */
+  addPreviews: (ids?: string[]) => string[];
   /** Deletes nodes and their wires. */
   removeNodes: (ids: string[]) => void;
   updateData: (id: string, patch: Partial<NodeData> | ((d: NodeData) => NodeData)) => void;
@@ -224,6 +227,20 @@ export const useGraph = create<State>((set, get) => ({
     const next = [...nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), ...copies];
     set({ ...reconcile(next, [...edges, ...(r.edges as Edge[])]), selectedId: r.newIds[0] });
     return r.newIds;
+  },
+
+  addPreviews: (only) => {
+    const { nodes, edges, selectedId } = get();
+    const ids = only ?? (nodes.some((n) => n.selected) ? nodes.filter((n) => n.selected).map((n) => n.id) : selectedId ? [selectedId] : []);
+    const r = previewsFor(nodes as GNode[], ids, newId);
+    if (!r.nodes.length) {
+      if (ids.length) get().showToast("No video frames output on the selected node.");
+      return [];
+    }
+    const added: AppNode[] = r.nodes.map((n) => ({ ...n, type: "ff-preview", selected: true }) as AppNode);
+    const next = [...nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), ...added];
+    set({ ...reconcile(next, [...edges, ...(r.edges as Edge[])]), selectedId: added[0].id });
+    return added.map((n) => n.id);
   },
 
   removeNodes: (ids) => {

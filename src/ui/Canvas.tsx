@@ -4,6 +4,7 @@ import type { GNode } from "../model/types";
 import { findPad, nodeMedia } from "../nodes/defs";
 import { nodeTypes } from "../nodes/ui/nodes";
 import { useGraph } from "../store/graph";
+import { previewPad } from "../store/addPreview";
 import { checkConnection } from "../validation/connections";
 import { useDerived } from "./derived";
 import { PALETTE_MIME } from "./palette";
@@ -20,6 +21,7 @@ export function Canvas() {
   const onConnect = useGraph((s) => s.onConnect);
   const addNode = useGraph((s) => s.addNode);
   const duplicate = useGraph((s) => s.duplicate);
+  const addPreviews = useGraph((s) => s.addPreviews);
   const removeNodes = useGraph((s) => s.removeNodes);
   const { neg, byEdge } = useDerived();
   const rf = useReactFlow();
@@ -82,8 +84,15 @@ export function Canvas() {
         duplicate({ withInputs: e.shiftKey });
         return;
       }
-      if (e.key !== "Tab" || e.ctrlKey || e.altKey || e.metaKey || quick) return;
+      if (e.ctrlKey || e.altKey || e.metaKey || quick) return;
       if (t && (typing || t.closest(".inspector, .palette"))) return;
+      // P adds a Preview above each selected node, wired to its first video frames output
+      if (e.key.toLowerCase() === "p" && !e.shiftKey) {
+        e.preventDefault();
+        addPreviews();
+        return;
+      }
+      if (e.key !== "Tab") return;
       const m = mouse.current;
       if (!m) return;
       e.preventDefault();
@@ -91,7 +100,7 @@ export function Canvas() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [openQuick, quick, duplicate]);
+  }, [openQuick, quick, duplicate, addPreviews]);
 
   // ---- mouse-wheel zoom: a fixed step per notch (Settings → Zoom speed)
   useEffect(() => {
@@ -122,7 +131,7 @@ export function Canvas() {
     // a right-click on a selected node acts on the whole selection
     const sel = useGraph.getState().nodes.filter((n) => n.selected).map((n) => n.id);
     const ids = node.selected && sel.includes(node.id) ? sel : [node.id];
-    setMenu({ x: Math.min(ev.clientX - r.left, r.width - 200), y: Math.min(ev.clientY - r.top, r.height - 120), ids });
+    setMenu({ x: Math.min(ev.clientX - r.left, r.width - 200), y: Math.min(ev.clientY - r.top, r.height - 160), ids });
   }, []);
   useEffect(() => {
     if (!menu) return;
@@ -187,6 +196,11 @@ export function Canvas() {
           <button role="menuitem" onClick={menuAction(() => duplicate({ ids: menu.ids, withInputs: true }))}>
             Duplicate with inputs <kbd>Ctrl+Shift+D</kbd>
           </button>
+          {useGraph.getState().nodes.some((n) => menu.ids.includes(n.id) && previewPad(n as GNode)) && (
+            <button role="menuitem" onClick={menuAction(() => addPreviews(menu.ids))}>
+              Add Preview <kbd>P</kbd>
+            </button>
+          )}
           <button role="menuitem" className="danger" onClick={menuAction(() => removeNodes(menu.ids))}>
             Delete <kbd>Del</kbd>
           </button>
