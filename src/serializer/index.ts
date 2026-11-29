@@ -276,7 +276,7 @@ export function serialize(input: Graph): SerializeResult {
     }
     if (o.threads.trim()) args.push("-threads", o.threads.trim());
     if (o.r.trim()) args.push("-r", o.r.trim());
-    args.push(...inputDemuxArgs(o));
+    args.push(...inputDemuxArgs(o, n.data.path));
     if (o.ss.trim()) args.push("-ss", o.ss.trim());
     if (o.t.trim()) args.push("-t", o.t.trim());
     args.push("-i", n.data.path.trim());

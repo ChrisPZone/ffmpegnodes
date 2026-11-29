@@ -1,3 +1,4 @@
+mod exr;
 mod ffmpeg;
 mod letterbox;
 mod path_env;
@@ -32,6 +33,7 @@ pub fn run() {
             ffmpeg::read_text_file,
             ffmpeg::write_text_file,
             ffmpeg::list_dir,
+            exr::exr_channels,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

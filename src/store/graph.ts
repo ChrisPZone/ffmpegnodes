@@ -255,7 +255,7 @@ export const useGraph = create<State>((set, get) => ({
     }
     get().updateData(id, { probing: true, probeError: undefined } as Partial<InputNodeData>);
     try {
-      const probe = await ipc.probeFile(path, get().settings, inputDemuxArgs(node.data.options));
+      const probe = await ipc.probeFile(path, get().settings, inputDemuxArgs(node.data.options, path));
       get().updateData(id, (d) => (d.kind === "input" && d.path.trim() === path ? { ...d, probe, probing: false, probeError: undefined } : d));
     } catch (e) {
       get().updateData(id, (d) => (d.kind === "input" && d.path.trim() === path ? { ...d, probe: undefined, probing: false, probeError: String(e) } : d));
@@ -292,7 +292,7 @@ export const useGraph = create<State>((set, get) => ({
     }
     setState({ ...node.data.letterbox, running: true, error: undefined });
     try {
-      const r = await ipc.detectLetterbox({ path, inputArgs: inputDemuxArgs(src.input.data.options), duration, width, height, options: letterboxOptions(node.data.params) }, get().settings);
+      const r = await ipc.detectLetterbox({ path, inputArgs: inputDemuxArgs(src.input.data.options, path), duration, width, height, options: letterboxOptions(node.data.params) }, get().settings);
       setState({ path, height: r.height, usable: r.usable, sampled: r.sampled, warning: r.warning ?? undefined }, { top: r.top, bottom: r.bottom });
     } catch (e) {
       setState({ error: String(e) });

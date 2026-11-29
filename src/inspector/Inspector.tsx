@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from "react";
-import { OUTPUT_FILTERS, pickOpenFile, pickSaveFile } from "../ipc/ffmpeg";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { exrChannels, OUTPUT_FILTERS, pickOpenFile, pickSaveFile } from "../ipc/ffmpeg";
+import { autoExrLayer, exrLayers, type ExrHeader } from "../model/exr";
 import { describeFormat, formatFromStream } from "../model/format";
 import { encoderOnGpuFrames, gpuResidency, isGpuEncoder, upstreamInput } from "../model/hw";
 import { encodersUsing, paramsNodeOf, PARAMS_PAD, resolveEncoder } from "../model/encoders";
@@ -14,7 +15,7 @@ import { paramDocRef } from "../nodes/defs/filters";
 import { filterDefOf } from "../nodes/defs/generic";
 import { LETTERBOX_ID } from "../model/letterbox";
 import { scanSequence, useGraph } from "../store/graph";
-import { isImageFile, isSequencePattern, splitPath, toFramePattern, type SequenceInfo } from "../model/sequence";
+import { extOf, frameFile, isImageFile, isSequencePattern, splitPath, toFramePattern, type SequenceInfo } from "../model/sequence";
 import { useDerived } from "../ui/derived";
 import { COMMON_FORMATS, isMp4Family, resolveFormat } from "../validation/compat";
 import { INPUT_DOC_DEMUXER, INPUT_DOC_OPTIONS } from "../docs/inputOptions";
@@ -110,6 +111,66 @@ function describeSequence(s: SequenceInfo): string {
     ? ` · ${s.missingCount} missing (${s.missing.join(", ")}${s.missingCount > s.missing.length ? ", …" : ""})`
     : "";
   return `${s.first}–${s.last} · ${s.count} files${missing}`;
+}
+
+/**
+ * EXR layer picker. The layers come from the file header (for a sequence, its first frame);
+ * ffmpeg decodes only the first part of a multi-part file. When the file has no readable
+ * default layer, the first readable one is picked once per file.
+ */
+function ExrLayerField({ d, onChange }: { d: InputNodeData; onChange: (layer: string) => void }) {
+  const first = d.sequence?.first ?? (Number(d.options.start_number) || 0);
+  const file = isSequencePattern(d.path) ? frameFile(d.path.trim(), first) : d.path.trim();
+  const [read, setRead] = useState<{ file: string; header?: ExrHeader; error?: string }>();
+  useEffect(() => {
+    let live = true;
+    exrChannels(file).then(
+      (header) => live && setRead({ file, header }),
+      (e) => live && setRead({ file, error: String(e) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [file]);
+
+  const cur = read?.file === file ? read : undefined;
+  const parts = cur?.header?.parts ?? [];
+  const layers = exrLayers(parts[0]?.channels ?? []);
+  const value = d.options.exr_layer;
+  const picked = layers.find((l) => l.name === value);
+  const autoFor = useRef("");
+  const auto = cur?.header ? autoExrLayer(layers) : undefined;
+  useEffect(() => {
+    if (!cur?.header || autoFor.current === file) return;
+    autoFor.current = file;
+    if (!value && auto) onChange(auto);
+  }, [cur, file, value, auto, onChange]);
+  const label = (name: string, chs: string[]) => `${name || "Default"} (${chs.join(" ")})`;
+  return (
+    <>
+      <Field label="Layer" hint="Channels to read (-layer)">
+        <select value={value} onChange={(e) => onChange(e.target.value)} disabled={!cur?.header && !value}>
+          {!layers.some((l) => l.name === "") && <option value="">Default (R G B A{cur?.header ? ", not in this file" : ""})</option>}
+          {layers.map((l) => (
+            <option key={l.name} value={l.name} disabled={!l.usable && l.name !== value}>
+              {label(l.name, l.channels)}
+              {l.usable ? "" : " · can't decode"}
+            </option>
+          ))}
+          {value && cur?.header && !picked && <option value={value}>{value} (not in this file)</option>}
+          {value && !cur?.header && <option value={value}>{value}</option>}
+        </select>
+      </Field>
+      {!cur && <p className="muted small">Reading the EXR header…</p>}
+      {cur?.error && <p className="small error-text">{cur.error}</p>}
+      {picked && !picked.usable && <p className="small warning-text">ffmpeg needs R G B (or X Y Z) or Y channels in a layer.</p>}
+      {parts.length > 1 && (
+        <p className="muted small">
+          Multi-part file: ffmpeg reads only the first part{parts[0].name ? ` (${parts[0].name})` : ""}. Not readable: {parts.slice(1).map((p, i) => p.name || `part ${i + 1}`).join(", ")}.
+        </p>
+      )}
+    </>
+  );
 }
 
 function InputInspector({ id, d }: { id: string; d: InputNodeData }) {
@@ -232,28 +293,12 @@ function InputInspector({ id, d }: { id: string; d: InputNodeData }) {
           </Field>
         </Section>
       )}
-      {d.probe && (
-        <Section title="Streams">
-          <p className="muted small">
-            {d.probe.format.format_name} · {d.probe.format.duration ? `${Number(d.probe.format.duration).toFixed(2)} s` : "duration unknown"}
-            {d.probe.format.bit_rate ? ` · ${Math.round(Number(d.probe.format.bit_rate) / 1000)} kb/s` : ""}
-          </p>
-          <table className="streams">
-            <tbody>
-              {d.probe.streams.map((s) => (
-                <tr key={s.index}>
-                  <td>#{s.index}</td>
-                  <td className={`media-text-${s.codec_type}`}>{s.codec_type}</td>
-                  <td>{s.codec_name}{s.profile ? ` (${s.profile})` : ""}</td>
-                  <td>{describeFormat(formatFromStream(s))}</td>
-                  <td>{s.tags?.language ?? ""}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      {extOf(d.path) === "exr" && (
+        <Section title="EXR">
+          <ExrLayerField d={d} onChange={(v) => setProbedOpt("exr_layer", v)} />
         </Section>
       )}
-      <Section title="Seek / trim / decoder (advanced)" collapsed={!d.options.ss && !d.options.t && !d.options.hwaccel && !d.options.threads && !d.options.r}>
+      <Section title="Seek / trim / decoder" collapsed={!d.options.ss && !d.options.t && !d.options.hwaccel && !d.options.threads && !d.options.r}>
         <Field label="Start (-ss)" hint="Input seek, e.g. 00:01:30 or 90" help={inputHelp("ss")}>
           <input type="text" value={d.options.ss} onChange={(e) => setOpt("ss", e.target.value)} />
         </Field>
@@ -285,6 +330,27 @@ function InputInspector({ id, d }: { id: string; d: InputNodeData }) {
           <input type="text" value={d.options.r} onChange={(e) => setOpt("r", e.target.value)} placeholder="from file" />
         </Field>
       </Section>
+      {d.probe && (
+        <Section title="Streams">
+          <p className="muted small">
+            {d.probe.format.format_name} · {d.probe.format.duration ? `${Number(d.probe.format.duration).toFixed(2)} s` : "duration unknown"}
+            {d.probe.format.bit_rate ? ` · ${Math.round(Number(d.probe.format.bit_rate) / 1000)} kb/s` : ""}
+          </p>
+          <table className="streams">
+            <tbody>
+              {d.probe.streams.map((s) => (
+                <tr key={s.index}>
+                  <td>#{s.index}</td>
+                  <td className={`media-text-${s.codec_type}`}>{s.codec_type}</td>
+                  <td>{s.codec_name}{s.profile ? ` (${s.profile})` : ""}</td>
+                  <td>{describeFormat(formatFromStream(s))}</td>
+                  <td>{s.tags?.language ?? ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Section>
+      )}
     </>
   );
 }

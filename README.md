@@ -60,6 +60,7 @@ Built with Tauri 2 (Rust) and React.
 - **Nodes**
   - **Input file:** probed with ffprobe. It has one frames pad and one packets pad per stream, labelled with codec, size or channels, and language.
     - **Image sequences:** pick one numbered image (e.g. `shot_1001.exr`) and choose "Use sequence". The pattern (`shot_%04d.exr`), first and last frame and any missing frames are found in its folder. Frame rate, start number, pattern type and loop are set on the Input and also passed to ffprobe.
+    - **EXR layers:** for a multi-layer EXR, pick the layer to read (e.g. `diffuse`, `specular`) from the list of layers in the file.
   - **Filters:**
     - A curated set with friendly settings: scale, crop, deinterlace, denoise, loudness, downmix, and more.
     - Every other filter in your ffmpeg build, under "All ffmpeg filters". Their options are read from `ffmpeg -h filter=…`.

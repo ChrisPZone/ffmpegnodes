@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import type { ExrHeader } from "../model/exr";
 import type { Capabilities, GpuInfo, LetterboxOptions, LetterboxResult, ProbeResult } from "../model/types";
 import { mockBackend } from "./mock";
 
@@ -39,6 +40,12 @@ export async function probeFile(path: string, s: Settings, inputArgs: string[] =
 export async function listDir(path: string): Promise<string[]> {
   if (!isTauri()) return mockBackend.listDir(path);
   return invoke<string[]>("list_dir", { path });
+}
+
+/** Channel names of each part of an EXR file, read from its header. */
+export async function exrChannels(path: string): Promise<ExrHeader> {
+  if (!isTauri()) return mockBackend.exrChannels(path);
+  return invoke<ExrHeader>("exr_channels", { path });
 }
 
 /** NVIDIA GPUs in CUDA order, detected through an nvenc encoder of this ffmpeg build. */

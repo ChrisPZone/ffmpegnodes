@@ -129,6 +129,14 @@ export const mockBackend = {
   async listDir(_path: string) {
     return MOCK_DIR;
   },
+  async exrChannels(path: string) {
+    await new Promise((r) => setTimeout(r, 100));
+    if (extOf(path) !== "exr") throw new Error("Not an EXR file. (mock)");
+    const rgb = (l: string) => ["B", "G", "R"].map((c) => `${l}.${c}`);
+    // "multipart" in the name: a Blender-style file, every channel prefixed, one layer per part
+    if (path.includes("multipart")) return { parts: ["Output", "Diffuse Color", "Glossy Color"].map((name) => ({ name, channels: [`${name}.A`, ...rgb(name)] })) };
+    return { parts: [{ name: null, channels: ["A", "B", "G", "R", ...rgb("diffuse"), ...rgb("specular"), "N.X", "N.Y", "N.Z", "depth.Z"] }] };
+  },
   async run(jobId: string, args: string[], h: JobHandlers) {
     h.onLog(`[mock] ffmpeg ${args.join(" ")}`);
     for (const line of mockOutputLog(args)) h.onLog(line);

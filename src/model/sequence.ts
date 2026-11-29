@@ -116,11 +116,11 @@ export function sequenceFromPattern(pattern: string, entries: readonly string[])
 }
 
 /**
- * Image sequence (image2 demuxer) options of an Input, in command order. The serializer puts
- * them before `-i`, and the same list goes to ffprobe and letterbox detection so all three
- * read the same frames.
+ * Image sequence (image2 demuxer) options and the EXR layer of an Input, in command order. The
+ * serializer puts them before `-i`, and the same list goes to ffprobe and letterbox detection
+ * so all three read the same frames.
  */
-export function inputDemuxArgs(o: Partial<InputOptions>): string[] {
+export function inputDemuxArgs(o: Partial<InputOptions>, path: string): string[] {
   const args: string[] = [];
   const add = (flag: string, v: string | undefined) => {
     if (v?.trim()) args.push(flag, v.trim());
@@ -130,5 +130,14 @@ export function inputDemuxArgs(o: Partial<InputOptions>): string[] {
   add("-start_number_range", o.start_number_range);
   add("-pattern_type", o.pattern_type);
   add("-loop", o.loop);
+  // a decoder option: other decoders reject it, so only for EXR files
+  if (extOf(path) === "exr") add("-layer", o.exr_layer);
   return args;
+}
+
+/** The file of frame `n` in a pattern path: "shot_%04d.exr", 1001 → "shot_1001.exr". */
+export function frameFile(path: string, n: number): string {
+  const { dir, name } = splitPath(path);
+  const file = name.replace(/((?:^|[^%])(?:%%)*)%(0?)(\d*)d/, (_m, pre: string, zero: string, w: string) => pre + String(n).padStart(Number(w) || 0, zero ? "0" : " "));
+  return dir + file.replace(/%%/g, "%");
 }

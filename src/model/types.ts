@@ -112,6 +112,8 @@ export interface InputOptions {
   pattern_type: string;
   /** "1" repeats the images forever (image2 -loop). */
   loop: string;
+  /** EXR decoder -layer: channel prefix to read, e.g. "diffuse" for diffuse.R/G/B. "" = the unprefixed R G B A. */
+  exr_layer: string;
 }
 
 export interface InputNodeData {

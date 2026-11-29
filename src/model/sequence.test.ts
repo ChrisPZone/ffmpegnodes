@@ -88,7 +88,13 @@ describe("paths", () => {
 describe("inputDemuxArgs", () => {
   it("emits the set options in order", () => {
     const o = { framerate: "60", start_number: "1001", start_number_range: "", pattern_type: "sequence", loop: "1" };
-    expect(inputDemuxArgs(o)).toEqual(["-framerate", "60", "-start_number", "1001", "-pattern_type", "sequence", "-loop", "1"]);
-    expect(inputDemuxArgs({ framerate: " " })).toEqual([]);
+    expect(inputDemuxArgs(o, "shot_%04d.png")).toEqual(["-framerate", "60", "-start_number", "1001", "-pattern_type", "sequence", "-loop", "1"]);
+    expect(inputDemuxArgs({ framerate: " " }, "a.png")).toEqual([]);
+  });
+
+  it("adds the EXR layer for EXR files only", () => {
+    expect(inputDemuxArgs({ exr_layer: "diffuse" }, "/r/shot_%04d.EXR")).toEqual(["-layer", "diffuse"]);
+    expect(inputDemuxArgs({ exr_layer: "diffuse" }, "/r/clip.mov")).toEqual([]);
+    expect(inputDemuxArgs({ exr_layer: "" }, "/r/a.exr")).toEqual([]);
   });
 });
