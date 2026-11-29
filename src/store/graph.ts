@@ -47,6 +47,8 @@ interface State {
   selectedId?: string;
   caps?: Capabilities;
   capsError?: string;
+  /** Set when ffprobe cannot be started (checked with the capabilities). */
+  ffprobeError?: string;
   settings: Settings;
   projectPath?: string;
   /** Jobs in start order; finished ones stay until their popup is closed. */
@@ -261,11 +263,17 @@ export const useGraph = create<State>((set, get) => ({
   },
 
   loadCaps: async () => {
-    try {
-      set({ caps: await ipc.getCapabilities(get().settings), capsError: undefined });
-    } catch (e) {
-      set({ caps: undefined, capsError: String(e) });
-    }
+    const settings = get().settings;
+    await Promise.all([
+      ipc.getCapabilities(settings).then(
+        (caps) => set({ caps, capsError: undefined }),
+        (e) => set({ caps: undefined, capsError: String(e) }),
+      ),
+      ipc.ffprobeVersion(settings).then(
+        () => set({ ffprobeError: undefined }),
+        (e) => set({ ffprobeError: String(e) }),
+      ),
+    ]);
   },
 
   detectLetterbox: async (id) => {

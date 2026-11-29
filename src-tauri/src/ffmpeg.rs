@@ -46,7 +46,12 @@ fn run_capture(program: &str, args: &[&str]) -> Result<String, String> {
         .stdin(Stdio::null())
         .output()
         .map_err(|e| {
-            format!("Could not start '{program}': {e}. Install ffmpeg or set its path in Settings.")
+            let hint = if cfg!(target_os = "macos") {
+                " Install ffmpeg and set its full path in Settings (e.g. /opt/homebrew/bin/ffmpeg)."
+            } else {
+                " Install ffmpeg and set its path in Settings."
+            };
+            format!("Could not start '{program}': {e}.{hint}")
         })?;
     if !out.status.success() {
         return Err(format!(
@@ -174,6 +179,17 @@ pub async fn get_capabilities(ffmpeg_path: Option<String>) -> Result<Capabilitie
     let muxers = parse_muxers(&run_capture(&ff, &["-hide_banner", "-muxers"])?);
     let filters = parse_filters(&run_capture(&ff, &["-hide_banner", "-filters"])?);
     Ok(Capabilities { version, encoders, muxers, filters })
+}
+
+/// First line of `ffprobe -version`; fails when ffprobe cannot be started.
+#[tauri::command]
+pub async fn ffprobe_version(ffprobe_path: Option<String>) -> Result<String, String> {
+    let fp = exe(&ffprobe_path, "ffprobe");
+    Ok(run_capture(&fp, &["-hide_banner", "-version"])?
+        .lines()
+        .next()
+        .unwrap_or("")
+        .to_string())
 }
 
 /// Filter names are plain identifiers; anything else is refused before spawning ffmpeg.

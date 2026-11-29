@@ -19,8 +19,14 @@ export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS
 const opt = (s: string) => (s.trim() ? s.trim() : null);
 
 export async function getCapabilities(s: Settings): Promise<Capabilities> {
-  if (!isTauri()) return mockBackend.capabilities();
+  if (!isTauri()) return mockBackend.capabilities(s.ffmpegPath);
   return invoke<Capabilities>("get_capabilities", { ffmpegPath: opt(s.ffmpegPath) });
+}
+
+/** First line of `ffprobe -version`; rejects when ffprobe cannot be started. */
+export async function ffprobeVersion(s: Settings): Promise<string> {
+  if (!isTauri()) return mockBackend.ffprobeVersion(s.ffprobePath);
+  return invoke<string>("ffprobe_version", { ffprobePath: opt(s.ffprobePath) });
 }
 
 /** ffprobe a file; `inputArgs` are demuxer options placed before it (see inputDemuxArgs). */

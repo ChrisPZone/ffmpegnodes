@@ -80,8 +80,14 @@ const files = new Map<string, string>();
 const timers = new Map<string, { timer: ReturnType<typeof setInterval>; h: JobHandlers }>();
 
 export const mockBackend = {
-  async capabilities() {
+  /** A configured path containing "missing" fails like a missing binary, to try the warning. */
+  async capabilities(ffmpegPath = "") {
+    if (ffmpegPath.includes("missing")) throw `Could not start '${ffmpegPath}': not found (mock).`;
     return CAPS;
+  },
+  async ffprobeVersion(ffprobePath = "") {
+    if (ffprobePath.includes("missing")) throw `Could not start '${ffprobePath}': not found (mock).`;
+    return "ffprobe version mock";
   },
   async gpus() {
     return [

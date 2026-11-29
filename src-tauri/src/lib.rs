@@ -1,5 +1,6 @@
 mod ffmpeg;
 mod letterbox;
+mod path_env;
 mod preview;
 
 use std::collections::HashMap;
@@ -11,6 +12,7 @@ pub struct Jobs(pub Mutex<HashMap<String, ffmpeg::JobHandle>>);
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    path_env::fix_path();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -18,6 +20,7 @@ pub fn run() {
         .manage(preview::Previews::default())
         .invoke_handler(tauri::generate_handler![
             ffmpeg::get_capabilities,
+            ffmpeg::ffprobe_version,
             ffmpeg::probe_file,
             ffmpeg::list_gpus,
             ffmpeg::filter_help,

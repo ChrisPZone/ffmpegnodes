@@ -21,6 +21,10 @@ export function Toolbar() {
   const gpus = useGraph((s) => s.gpus);
   const caps = useGraph((s) => s.caps);
   const capsError = useGraph((s) => s.capsError);
+  const ffprobeError = useGraph((s) => s.ffprobeError);
+  const missing = missingTools(capsError, ffprobeError);
+  // hidden with × until the next check finds a different problem
+  const [dismissed, setDismissed] = useState<string>();
   const projectPath = useGraph((s) => s.projectPath);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -108,13 +112,23 @@ export function Toolbar() {
       <button className="primary" onClick={() => void startRun(ser, errors)} disabled={errors > 0 || ser.outputs.length === 0} title={errors ? "Fix problems first" : jobs.some((j) => j.running) ? "Run another job" : "Run ffmpeg"}>
         ▶ Run
       </button>
-      <button
-        className={capsError ? "warn" : ""}
-        onClick={() => setSettingsOpen(true)}
-        title={capsError ?? caps?.version ?? "Settings"}
-      >
-        ⚙
-      </button>
+      <span className="settings-anchor">
+        <button
+          className={missing ? "error" : ""}
+          onClick={() => setSettingsOpen(true)}
+          title={[capsError, ffprobeError].filter(Boolean).join("\n") || caps?.version || "Settings"}
+        >
+          ⚙
+        </button>
+        {missing && !settingsOpen && dismissed !== missing && (
+          <div className="missing-tools" role="alert">
+            <button className="close" onClick={() => setDismissed(missing)} title="Hide" aria-label="Hide">×</button>
+            <b>{missing} not found.</b>
+            <span>Files can't be read and nothing can run. Install ffmpeg and set the full paths to ffmpeg and ffprobe in Settings.</span>
+            <button className="primary" onClick={() => setSettingsOpen(true)}>Set paths in Settings</button>
+          </div>
+        )}
+      </span>
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
       {wizardOpen && (
         <WizardDialog
@@ -130,6 +144,12 @@ export function Toolbar() {
   );
 }
 
+/** "ffmpeg", "ffprobe", "ffmpeg and ffprobe" or undefined when both start. */
+function missingTools(capsError?: string, ffprobeError?: string): string | undefined {
+  const names = [capsError && "ffmpeg", ffprobeError && "ffprobe"].filter(Boolean);
+  return names.length ? names.join(" and ") : undefined;
+}
+
 function SettingsDialog({ onClose }: { onClose: () => void }) {
   const settings = useGraph((s) => s.settings);
   const setSettings = useGraph((s) => s.setSettings);
@@ -137,6 +157,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
   const zoomStep = settings.zoomStep ?? DEFAULT_ZOOM_STEP;
   const caps = useGraph((s) => s.caps);
   const capsError = useGraph((s) => s.capsError);
+  const ffprobeError = useGraph((s) => s.ffprobeError);
   const [ffmpegPath, setFfmpeg] = useState(settings.ffmpegPath);
   const [ffprobePath, setFfprobe] = useState(settings.ffprobePath);
   return (
@@ -171,6 +192,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
         <p className={capsError ? "error-text" : "muted small"}>
           {capsError ?? (caps ? `${caps.version} — ${caps.encoders.length} encoders, ${caps.muxers.length} muxers, ${caps.filters.length} filters` : "checking…")}
         </p>
+        {ffprobeError && <p className="error-text">{ffprobeError}</p>}
         {!ipc.isTauri() && <p className="muted small">Browser mode: ffmpeg is mocked. Run inside Tauri (pnpm tauri dev) for real probing and encoding.</p>}
         <p className="muted small">Not affiliated with or endorsed by the FFmpeg project. FFmpeg is a trademark of Fabrice Bellard.</p>
         <div className="row end">

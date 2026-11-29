@@ -47,6 +47,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 button.primary { background: #2f6fde; border-color: #2f6fde; color: white; }
 button.danger { background: #b83b3b; border-color: #b83b3b; color: white; }
 button.warn { border-color: var(--warning); color: var(--warning); }
+button.error { border-color: var(--error); color: var(--error); }
 button.small { padding: 1px 6px; font-size: 11px; }
 button.icon { padding: 0 6px; min-width: 22px; }
 input[type="checkbox"] { width: auto; }
@@ -427,3 +428,11 @@ button.copy svg { width: 14px; height: 14px; display: block; }
 .preview-stage img.pixelated { image-rendering: pixelated; }
 .preview-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; text-align: center; white-space: pre-wrap; }
 .preview-error, .preview-busy { position: absolute; left: 10px; bottom: 10px; max-width: 60%; padding: 4px 8px; border-radius: 4px; background: rgba(0, 0, 0, 0.7); white-space: pre-wrap; }
+
+/* ---------------------------------------------------------------- missing ffmpeg / ffprobe */
+.settings-anchor { position: relative; display: inline-flex; }
+.missing-tools { position: absolute; top: calc(100% + 10px); right: 0; z-index: 50; width: 280px; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--error); border-radius: 6px; background: #3a1d1f; color: #ffd9d9; font-size: 12px; line-height: 1.4; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
+.missing-tools::before { content: ""; position: absolute; top: -6px; right: 10px; width: 10px; height: 10px; background: #3a1d1f; border-left: 1px solid var(--error); border-top: 1px solid var(--error); transform: rotate(45deg); }
+.missing-tools b { color: var(--error); font-size: 13px; padding-right: 16px; }
+.missing-tools .primary { align-self: flex-start; }
+.missing-tools .close { position: absolute; top: 4px; right: 4px; padding: 0 6px; border: none; background: none; color: inherit; font-size: 14px; }

@@ -8,7 +8,7 @@ ffmpegnodes: a Tauri 2 + React 19 + React Flow (@xyflow/react) node editor that 
 - `pnpm test`: vitest unit tests.
 - `FFMPEG_E2E=1 pnpm test`: also runs real ffmpeg/ffprobe end-to-end tests. Add `FFMPEG_E2E_NVENC=1` for the NVENC/CUDA ones; this machine has an NVIDIA GPU.
 - `cargo test` in `src-tauri/`: Rust tests (process layer, letterbox detection).
-- Browser preview: the `web` config in `.claude/launch.json` runs `pnpm dev` on port 1420. ffprobe, ffmpeg and letterbox detection are mocked there (`src/ipc/mock.ts`). In browser mode the file pickers and confirm use `window.prompt` / `window.confirm`.
+- Browser preview: the `web` config in `.claude/launch.json` runs `pnpm dev` on port 1420. ffprobe, ffmpeg and letterbox detection are mocked there (`src/ipc/mock.ts`). In browser mode the file pickers and confirm use `window.prompt` / `window.confirm`. An ffmpeg or ffprobe path in Settings that contains `missing` makes the mock fail, to show the "not found" warning under the settings button.
 - Desktop app: `pnpm tauri dev`.
 - `pnpm gen:docs [tag]`: regenerates the bundled ffmpeg docs (default: the newest FFmpeg release). It refuses to write when the result looks broken; `-- --force` overrides.
   - `src/docs/filterDocs.json` comes from `doc/filters.texi`.
@@ -55,6 +55,7 @@ ffmpegnodes: a Tauri 2 + React 19 + React Flow (@xyflow/react) node editor that 
   - Links open in the system browser through `openExternal` (`tauri-plugin-opener`).
 - **Pure logic stays out of React:** serializer, validation, the wizard builder (`src/wizard/build.ts`) and duplicate (`src/store/duplicate.ts`) take plain `Graph` objects, so they can be unit-tested.
 - **Rust runs ffmpeg/ffprobe with argument lists, never through a shell** (`src-tauri/src/ffmpeg.rs`).
+  - Without a path in Settings, the bare name is looked up on PATH. On macOS/Linux, `path_env::fix_path()` runs first in `run()` and sets PATH from the user's login shell plus Homebrew/MacPorts dirs, because apps opened from Finder/Dock get only `/usr/bin:/bin:/usr/sbin:/sbin`. Windows is left alone.
 - **Jobs:** several can run at once.
   - The store holds `jobs: JobState[]`; `startRun` / `cancelRun(id)` are in `src/ui/run.ts`.
   - Rust keys jobs by id (`run_job` / `cancel_job`). Cancel sends `q` so ffmpeg finalizes the file, and kills it after 3 s.
