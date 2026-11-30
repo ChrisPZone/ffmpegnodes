@@ -1,12 +1,12 @@
 import { useConnection, type NodeProps } from "@xyflow/react";
 import { useEffect, type ReactNode } from "react";
 import { PARAMS_PAD, resolveEncoder } from "../../model/encoders";
-import type { EncoderNodeData, EncoderParamsNodeData, EncoderSettings, FilterNodeData, InputNodeData, Media, MuxerNodeData, PadDef, PreviewNodeData } from "../../model/types";
+import type { EncoderNodeData, EncoderParamsNodeData, EncoderSettings, FilterNodeData, Hdr10PlusNodeData, InputNodeData, Media, MuxerNodeData, PadDef, PreviewNodeData } from "../../model/types";
 import { thumbSize } from "../../ui/imageView";
 import { openPreview, renderPreview, usePreviews } from "../../ui/previews";
 import { useGraph, type AppNode } from "../../store/graph";
 import { resolveFormat } from "../../validation/compat";
-import { findPad, getPads, groupInputPads, nodeMedia, nodeTitle, type InputPadGroupId } from "../defs";
+import { findPad, getPads, groupInputPads, nodeMedia, nodeTitle, slotSource, type InputPadGroupId } from "../defs";
 import { getEncoderSchema, withDefaults } from "../defs/encoders";
 import { defaultParams } from "../defs/filters";
 import { filterDefOf } from "../defs/generic";
@@ -190,8 +190,9 @@ function MuxerNode({ id, data, selected }: NodeProps<AppNode>) {
       labels.set(slot.id, { label: "+ connect stream" });
       continue;
     }
-    const src = nodes.find((n) => n.id === e.source);
-    const pad = findPad(src, e.sourceHandle, "source");
+    const via = slotSource({ nodes: nodes as GNode[], edges }, e);
+    const src = via.node;
+    const pad = findPad(src, via.edge.sourceHandle, "source");
     const media = pad?.type.media === "any" ? undefined : pad?.type.media;
     const k = media ? (counters[media] = (counters[media] ?? -1) + 1) : 0;
     const what =
@@ -200,7 +201,7 @@ function MuxerNode({ id, data, selected }: NodeProps<AppNode>) {
         : src?.data.kind === "input"
           ? "copy"
           : "?";
-    labels.set(slot.id, { label: `${media ?? "?"} ${k} · ${what}${slot.language ? ` [${slot.language}]` : ""}`, media });
+    labels.set(slot.id, { label: `${media ?? "?"} ${k} · ${what}${via.hdr10plus ? " · HDR10+" : ""}${slot.language ? ` [${slot.language}]` : ""}`, media });
   }
   const inputs: PadDef[] = getPads({ id, position: { x: 0, y: 0 }, data: d }).inputs.map((p) => ({ ...p, label: labels.get(p.id)?.label ?? p.label }));
   const fmt = resolveFormat(d);
@@ -266,4 +267,33 @@ function PreviewNode({ id, data, selected }: NodeProps<AppNode>) {
   );
 }
 
-export const nodeTypes = { "ff-input": InputNode, "ff-filter": FilterNode, "ff-encparams": EncoderParamsNode, "ff-encoder": EncoderNode, "ff-muxer": MuxerNode, "ff-preview": PreviewNode };
+function Hdr10PlusNode({ id, data, selected }: NodeProps<AppNode>) {
+  const d = data as Hdr10PlusNodeData;
+  const pads = getPads({ id, position: { x: 0, y: 0 }, data: d });
+  const crop = d.crop === "auto" ? "auto crop" : d.crop === "none" ? "no crop" : `crop ${d.crop}`;
+  return (
+    <NodeShell id={id} title="HDR10+" media="video" selected={selected} inputs={pads.inputs} outputs={pads.outputs}>
+      <div className="face">
+        {d.source === "json" ? (
+          <div className="face-row" title={d.jsonPath}>
+            JSON: <b>{d.jsonPath ? basename(d.jsonPath) : "—"}</b>
+          </div>
+        ) : (
+          <div className="face-row">
+            analyse · {d.perFrame ? "per frame" : "per scene"} · {crop}
+          </div>
+        )}
+      </div>
+    </NodeShell>
+  );
+}
+
+export const nodeTypes = {
+  "ff-input": InputNode,
+  "ff-filter": FilterNode,
+  "ff-encparams": EncoderParamsNode,
+  "ff-encoder": EncoderNode,
+  "ff-muxer": MuxerNode,
+  "ff-preview": PreviewNode,
+  "ff-hdr10plus": Hdr10PlusNode,
+};

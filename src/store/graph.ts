@@ -10,11 +10,22 @@ import { detectSequence, inputDemuxArgs, isImageFile, isSequencePattern, sequenc
 import { checkConnection } from "../validation/connections";
 import { duplicateNodes } from "./duplicate";
 import { previewsFor } from "./addPreview";
+import { insertHdr10Plus } from "./addHdr10Plus";
 import { readStored, storageKey } from "./storage";
 import type { OutStreamInfo, ProgressInfo } from "../ui/jobInfo";
 import type { JobDevices } from "../model/devices";
 
 export type AppNode = Node<NodeData>;
+
+/** A part of a job besides the encode (HDR10+ analysis, inject …), shown as a row in its popup. */
+export interface JobStep {
+  key: string;
+  label: string;
+  state: "waiting" | "running" | "done" | "failed" | "cancelled";
+  /** 0..1; undefined when unknown */
+  progress?: number;
+  detail?: string;
+}
 
 export interface JobState extends Partial<Omit<ProgressInfo, "progress">> {
   id: string;
@@ -33,6 +44,8 @@ export interface JobState extends Partial<Omit<ProgressInfo, "progress">> {
   devices?: JobDevices;
   /** Output streams as ffmpeg reported them on stderr. */
   streams: OutStreamInfo[];
+  /** HDR10+ jobs: the steps around the encode, in order ("encode" is one of them). */
+  steps?: JobStep[];
   log: string[];
   result?: "success" | "failed" | "cancelled";
   startedAt: number;
@@ -74,6 +87,8 @@ interface State {
   duplicate: (opts?: { withInputs?: boolean; ids?: string[] }) => string[];
   /** Adds a Preview above each selected node (or `ids`) that has a video frames output, wired to it. Returns their ids. */
   addPreviews: (ids?: string[]) => string[];
+  /** An HDR10+ node between a video encoder and its Outputs; returns its id. */
+  addHdr10Plus: (encoderId: string) => string | undefined;
   /** Deletes nodes and their wires. */
   removeNodes: (ids: string[]) => void;
   updateData: (id: string, patch: Partial<NodeData> | ((d: NodeData) => NodeData)) => void;
@@ -241,6 +256,15 @@ export const useGraph = create<State>((set, get) => ({
     const next = [...nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), ...added];
     set({ ...reconcile(next, [...edges, ...(r.edges as Edge[])]), selectedId: added[0].id });
     return added.map((n) => n.id);
+  },
+
+  addHdr10Plus: (encoderId) => {
+    const { nodes, edges } = get();
+    const r = insertHdr10Plus(nodes as GNode[], edges, encoderId, newId);
+    if (!r.id) return undefined;
+    const next = r.nodes.map((n) => (n.id === r.id ? { ...n, type: "ff-hdr10plus", selected: true } : (n as AppNode).selected ? { ...n, selected: false } : n)) as AppNode[];
+    set({ ...reconcile(next, r.edges as Edge[]), selectedId: r.id });
+    return r.id;
   },
 
   removeNodes: (ids) => {

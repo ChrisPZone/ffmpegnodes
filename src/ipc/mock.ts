@@ -78,6 +78,28 @@ function fakeProbe(path: string, inputArgs: string[] = []): ProbeResult {
 
 const files = new Map<string, string>();
 const timers = new Map<string, { timer: ReturnType<typeof setInterval>; h: JobHandlers }>();
+const stepCancels = new Map<string, () => void>();
+
+/** Counts to `total` over `ms`; rejects with "cancelled" when cancel(stepId) is called. */
+function mockStep(stepId: string, total: number, ms: number, onProgress: (done: number, total?: number) => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const start = Date.now();
+    const timer = setInterval(() => {
+      const f = Math.min(1, (Date.now() - start) / ms);
+      onProgress(Math.round(f * total), total);
+      if (f >= 1) {
+        clearInterval(timer);
+        stepCancels.delete(stepId);
+        resolve();
+      }
+    }, 100);
+    stepCancels.set(stepId, () => {
+      clearInterval(timer);
+      stepCancels.delete(stepId);
+      reject(new Error("cancelled"));
+    });
+  });
+}
 
 export const mockBackend = {
   /** A configured path containing "missing" fails like a missing binary, to try the warning. */
@@ -167,7 +189,22 @@ export const mockBackend = {
     }, 250);
     timers.set(jobId, { timer, h });
   },
+  /** HDR10+ steps: fake progress, then a plausible result. */
+  async hdr10plusCrop(stepId: string, commands: string[][], onProgress: (done: number, total?: number) => void) {
+    await mockStep(stepId, commands.length, 600, onProgress);
+    return { crop: { w: 3840, h: 1600, x: 0, y: 280 }, width: 3840, height: 2160, usable: commands.length - 2, sampled: commands.length, warning: null };
+  },
+  async hdr10plusAnalyse(stepId: string, total: number | undefined, onProgress: (done: number, total?: number) => void) {
+    const frames = total ?? 300;
+    await mockStep(stepId, frames, 3000, onProgress);
+    return { frames, scenes: Math.max(1, Math.round(frames / 120)), width: 960, height: 400 };
+  },
+  async hdr10plusInject(stepId: string, onProgress: (done: number, total?: number) => void) {
+    await mockStep(stepId, 300, 800, onProgress);
+    return { frames: 300, metadata: 300, warning: null };
+  },
   async cancel(jobId: string) {
+    stepCancels.get(jobId)?.();
     const t = timers.get(jobId);
     if (!t) return;
     clearInterval(t.timer);

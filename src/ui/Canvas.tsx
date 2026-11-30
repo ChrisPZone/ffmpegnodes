@@ -5,6 +5,7 @@ import { findPad, nodeMedia } from "../nodes/defs";
 import { nodeTypes } from "../nodes/ui/nodes";
 import { useGraph } from "../store/graph";
 import { previewPad } from "../store/addPreview";
+import { canAddHdr10Plus } from "../store/addHdr10Plus";
 import { checkConnection } from "../validation/connections";
 import { useDerived } from "./derived";
 import { PALETTE_MIME } from "./palette";
@@ -22,6 +23,7 @@ export function Canvas() {
   const addNode = useGraph((s) => s.addNode);
   const duplicate = useGraph((s) => s.duplicate);
   const addPreviews = useGraph((s) => s.addPreviews);
+  const addHdr10Plus = useGraph((s) => s.addHdr10Plus);
   const removeNodes = useGraph((s) => s.removeNodes);
   const { neg, byEdge } = useDerived();
   const rf = useReactFlow();
@@ -199,6 +201,11 @@ export function Canvas() {
           {useGraph.getState().nodes.some((n) => menu.ids.includes(n.id) && previewPad(n as GNode)) && (
             <button role="menuitem" onClick={menuAction(() => addPreviews(menu.ids))}>
               Add Preview <kbd>P</kbd>
+            </button>
+          )}
+          {menu.ids.length === 1 && canAddHdr10Plus(useGraph.getState().nodes as GNode[], useGraph.getState().edges, menu.ids[0]) && (
+            <button role="menuitem" onClick={menuAction(() => addHdr10Plus(menu.ids[0]))}>
+              Add HDR10+
             </button>
           )}
           <button role="menuitem" className="danger" onClick={menuAction(() => removeNodes(menu.ids))}>

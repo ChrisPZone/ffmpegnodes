@@ -1,0 +1,161 @@
+import { describe, expect, it } from "vitest";
+import type { GEdge, GNode, Graph, InputOptions, NodeData, ProbeResult } from "../model/types";
+import { newHdr10PlusData, newInputData, newMuxerData } from "../nodes/defs";
+import { encoder, pushNode } from "../test/fixtures";
+import { serialize } from "../serializer";
+import { hdr10plusPlan } from "../serializer/hdr10plus";
+import type { JobStep } from "../store/graph";
+import { hdr10plusSteps, runHdr10PlusJob, type StepIpc } from "./hdr10plusJob";
+
+const PROBE: ProbeResult = {
+  format: { duration: "10" },
+  streams: [
+    { index: 0, codec_type: "video", codec_name: "hevc", width: 1920, height: 1080, pix_fmt: "yuv420p10le", avg_frame_rate: "24" },
+    { index: 1, codec_type: "audio", codec_name: "aac" },
+  ],
+};
+
+function graph(crop = "auto"): Graph {
+  const nodes: GNode[] = [];
+  const edges: GEdge[] = [];
+  const add = (id: string, d: NodeData) => pushNode(nodes, edges, id, d);
+  const link = (s: string, sh: string, t: string, th: string) => edges.push({ id: `${s}.${sh}>${t}.${th}`, source: s, sourceHandle: sh, target: t, targetHandle: th });
+  add("in", { ...newInputData("in.mkv"), probe: PROBE, options: { ...newInputData("").options } as InputOptions });
+  add("enc", encoder("video", "libx265"));
+  add("hdr", { ...newHdr10PlusData(), crop });
+  add("mux", newMuxerData("out.mkv"));
+  link("in", "f0", "enc", "in");
+  link("enc", "out", "hdr", "in");
+  link("in", "f0", "hdr", "frames");
+  link("hdr", "out", "mux", "s0");
+  return { nodes, edges };
+}
+
+/** Fake IPC that records calls; `fail` makes that step reject. */
+function fakeIpc(opts: { fail?: string; slowAnalyse?: boolean } = {}) {
+  const calls: string[] = [];
+  const cancelled: string[] = [];
+  const pending = new Map<string, () => void>();
+  /** "job:analyse:hdr" → "analyse:hdr", "job:extract:mux:0" → "extract" */
+  const kind = (id: string) => {
+    const [, k, n] = id.split(":");
+    return k === "crop" || k === "analyse" ? `${k}:${n}` : k;
+  };
+  const ipc: StepIpc = {
+    async runJob(id, args, h) {
+      calls.push(`ffmpeg ${kind(id)}`);
+      setTimeout(() => h.onDone(opts.fail !== kind(id), opts.fail === kind(id) ? 1 : 0), 0);
+      void args;
+    },
+    async crop(id) {
+      calls.push(kind(id));
+      return { crop: { w: 1920, h: 800, x: 0, y: 140 }, width: 1920, height: 1080, usable: 20, sampled: 24 };
+    },
+    async analyse(id, req, p) {
+      calls.push(`${kind(id)} ${req.args.join(" ").includes("crop=1920:800:0:140") ? "cropped" : "full"}`);
+      if (opts.fail === "analyse") throw new Error("ffmpeg failed during the analysis");
+      if (opts.slowAnalyse) await new Promise<void>((_, reject) => pending.set(id, () => reject(new Error("cancelled"))));
+      p(240, 240);
+      return { frames: 240, scenes: 3, width: 960, height: 400 };
+    },
+    async inject(id) {
+      calls.push(kind(id));
+      return { frames: 240, metadata: 240 };
+    },
+    async cancel(id) {
+      cancelled.push(kind(id));
+      pending.get(id)?.();
+    },
+    async removeTempFiles(paths) {
+      calls.push(`rm ${paths.length}`);
+    },
+  };
+  return { ipc, calls, cancelled };
+}
+
+function run(g: Graph, ipc: StepIpc, encode: () => Promise<boolean>, stopped = () => false) {
+  const plan = hdr10plusPlan(g, serialize(g));
+  let steps: JobStep[] = hdr10plusSteps(plan, (n) => n);
+  const log: string[] = [];
+  let encodeStopped = false;
+  const p = runHdr10PlusJob({
+    jobId: "job",
+    graph: g,
+    plan,
+    ipc,
+    encode,
+    stopEncode: async () => void (encodeStopped = true),
+    stopped,
+    onStop: () => undefined,
+    setStep: (key, patch) => (steps = steps.map((s) => (s.key === key ? { ...s, ...patch } : s))),
+    log: (l) => log.push(l),
+  });
+  return { p, steps: () => steps, log, encodeStopped: () => encodeStopped };
+}
+
+describe("runHdr10PlusJob", () => {
+  it("finds the bars, measures the cropped picture next to the encode, then injects and remuxes", async () => {
+    const f = fakeIpc();
+    const r = run(graph(), f.ipc, async () => true);
+    expect(await r.p).toBe("success");
+    expect(f.calls).toEqual(["crop:hdr", "analyse:hdr cropped", "ffmpeg extract", "inject", "ffmpeg remux", "rm 4"]);
+    expect(r.steps().map((s) => [s.key, s.state])).toEqual([
+      ["crop:hdr", "done"],
+      ["analyse:hdr", "done"],
+      ["encode", "done"],
+      ["write:mux", "done"],
+    ]);
+    expect(r.steps()[0].detail).toBe("1920×800 at 0,140 (20 of 24 frames usable)");
+  });
+
+  it("skips the bar detection when the crop is set", async () => {
+    const f = fakeIpc();
+    expect(await run(graph("none"), f.ipc, async () => true).p).toBe("success");
+    expect(f.calls[0]).toBe("analyse:hdr full");
+  });
+
+  it("stops the encode when the analysis fails, and cleans up", async () => {
+    const f = fakeIpc({ fail: "analyse" });
+    let release!: (ok: boolean) => void;
+    const r = run(graph(), f.ipc, () => new Promise((res) => (release = res)));
+    // the encode ends once it was asked to stop
+    setTimeout(() => release(true), 10);
+    expect(await r.p).toBe("failed");
+    expect(r.encodeStopped()).toBe(true);
+    expect(f.calls).not.toContain("inject");
+    expect(f.calls[f.calls.length - 1]).toBe("rm 4");
+    expect(r.steps().find((s) => s.key === "analyse:hdr")).toMatchObject({ state: "failed", detail: "ffmpeg failed during the analysis" });
+    expect(r.log).toContain("✖ ffmpeg failed during the analysis");
+  });
+
+  it("fails when the encode fails, stopping the analysis", async () => {
+    const f = fakeIpc({ slowAnalyse: true });
+    const r = run(graph(), f.ipc, async () => {
+      await new Promise((res) => setTimeout(res, 5));
+      return false;
+    });
+    expect(await r.p).toBe("failed");
+    expect(f.cancelled).toContain("analyse:hdr");
+    expect(r.steps().find((s) => s.key === "encode")?.state).toBe("failed");
+  });
+
+  it("reports a stop by the user as cancelled", async () => {
+    const f = fakeIpc({ slowAnalyse: true });
+    let stopped = false;
+    const r = run(graph(), f.ipc, async () => {
+      stopped = true; // the user clicked Stop: ffmpeg finalizes and exits normally
+      return true;
+    }, () => stopped);
+    expect(await r.p).toBe("cancelled");
+    expect(f.calls).not.toContain("inject");
+    expect(r.steps().find((s) => s.key === "encode")?.state).toBe("cancelled");
+  });
+
+  it("fails when the final remux fails", async () => {
+    const f = fakeIpc({ fail: "remux" });
+    const r = run(graph("none"), f.ipc, async () => true);
+    expect(await r.p).toBe("failed");
+    expect(r.steps().find((s) => s.key === "write:mux")?.state).toBe("failed");
+    expect(f.calls[f.calls.length - 1]).toBe("rm 4");
+  });
+});

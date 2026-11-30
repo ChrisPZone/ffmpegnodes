@@ -14,6 +14,10 @@ ffmpegnodes does not include, link or distribute FFmpeg. It runs the `ffmpeg` an
 
 FFmpeg is a trademark of Fabrice Bellard. This project is not affiliated with or endorsed by the FFmpeg project.
 
+## hdr10plus and hevc_parser
+
+The HDR10+ node encodes its metadata with the Rust crates `hdr10plus` (https://github.com/quietvoid/hdr10plus_tool) and `hevc_parser` (https://github.com/quietvoid/hevc_parser), both by quietvoid and licensed under the MIT License. Their license texts ship with the crate sources.
+
 ## Libraries
 
 The libraries the app is built with are under permissive licenses, mainly MIT and MIT OR Apache-2.0: React, @xyflow/react, zustand, Tauri and its plugins, and their dependencies. Their license texts ship with each package in `node_modules` and in the Rust crate sources.

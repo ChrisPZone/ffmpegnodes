@@ -4,12 +4,12 @@ import { autoExrLayer, exrLayers, type ExrHeader } from "../model/exr";
 import { describeFormat, formatFromStream } from "../model/format";
 import { encoderOnGpuFrames, gpuResidency, isGpuEncoder, upstreamInput } from "../model/hw";
 import { encodersUsing, paramsNodeOf, PARAMS_PAD, resolveEncoder } from "../model/encoders";
-import type { EncoderNodeData, EncoderParamsNodeData, FilterNodeData, GNode, InputNodeData, InputOptions, Media, MuxerNodeData, MuxSlot, NodeData, PreviewNodeData } from "../model/types";
+import type { EncoderNodeData, EncoderParamsNodeData, FilterNodeData, GNode, Hdr10PlusNodeData, InputNodeData, InputOptions, Media, MuxerNodeData, MuxSlot, NodeData, ParamDef, ParamValues, PreviewNodeData } from "../model/types";
 import { openPreview, renderPreview, usePreviews } from "../ui/previews";
 import { PreviewTimeInput, previewTimeHelp } from "../ui/PreviewDialog";
 import { defaultFlavor, formatCommand } from "../serializer/shellQuote";
 import { CopyButton } from "../ui/CopyButton";
-import { encoderDefaults, findPad, newEncoderParamsData, nodeTitle } from "../nodes/defs";
+import { encoderDefaults, findPad, newEncoderParamsData, nodeTitle, slotSource } from "../nodes/defs";
 import { ENCODERS, encoderParamDocRef, getEncoderSchema, isParamVisible, withDefaults, type EncoderParamDef } from "../nodes/defs/encoders";
 import { paramDocRef } from "../nodes/defs/filters";
 import { filterDefOf } from "../nodes/defs/generic";
@@ -87,6 +87,8 @@ function NodeInspector({ id, data }: { id: string; data: NodeData }) {
       return <MuxerInspector id={id} d={data} />;
     case "preview":
       return <PreviewInspector id={id} d={data} />;
+    case "hdr10plus":
+      return <Hdr10PlusInspector id={id} d={data} />;
   }
 }
 
@@ -672,11 +674,12 @@ function MuxerInspector({ id, d }: { id: string; d: MuxerNodeData }) {
   const connected = d.slots.filter((s) => edges.some((e) => e.target === id && e.targetHandle === s.id));
   const describe = (slot: MuxSlot): { media?: Media; what: string } => {
     const e = edges.find((x) => x.target === id && x.targetHandle === slot.id)!;
-    const src = nodes.find((n) => n.id === e.source);
-    const pad = findPad(src as GNode | undefined, e.sourceHandle, "source");
+    const via = slotSource({ nodes: nodes as GNode[], edges }, e);
+    const src = via.node;
+    const pad = findPad(src as GNode | undefined, via.edge.sourceHandle, "source");
     const media = pad?.type.media === "any" ? undefined : pad?.type.media;
     const what = src?.data.kind === "encoder" ? `encode ${resolveEncoder({ nodes: nodes as GNode[], edges }, src as GNode<EncoderNodeData>).codec}` : src?.data.kind === "input" ? `copy ${pad?.label ?? ""}` : "?";
-    return { media, what };
+    return { media, what: via.hdr10plus ? `${what} + HDR10+` : what };
   };
   const setSlot = (slotId: string, patch: Partial<MuxSlot>) => update({ slots: d.slots.map((s) => (s.id === slotId ? { ...s, ...patch } : s)) });
   const move = (slotId: string, dir: -1 | 1) => {
@@ -773,6 +776,60 @@ function MuxerInspector({ id, d }: { id: string; d: MuxerNodeData }) {
       <Section title="Global metadata" collapsed={d.metadata.length === 0}>
         <KVTable rows={d.metadata} onChange={(metadata) => update({ metadata })} keyPlaceholder="title" valuePlaceholder="My movie" />
       </Section>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- HDR10+
+
+const HDR10PLUS_ANALYSIS: ParamDef[] = [
+  { name: "analysisWidth", label: "Analysis width", type: "int", default: 960, min: 64, max: 3840, step: 16, description: "Frames are scaled down to this width. Larger is slower and finds slightly higher peaks." },
+  { name: "crop", label: "Black bars", type: "string", default: "auto", placeholder: "auto, none or W:H:X:Y", description: "auto: detect them and leave them out of the measurement. none: measure the whole frame. W:H:X:Y: this area." },
+  { name: "cropSamples", label: "Frames for bar detection", type: "int", default: 24, min: 1, max: 100, visibleIf: (v) => v.crop === "auto" },
+  { name: "blackLevel", label: "Black level", type: "float", default: 10, min: 0, max: 100, step: 1, description: "10-bit luma above black (64) that still counts as black.", visibleIf: (v) => v.crop === "auto" },
+  { name: "perFrame", label: "Per frame", type: "bool", default: false, description: "One set of values per frame instead of one per scene." },
+  { name: "sceneThreshold", label: "Scene cut threshold", type: "float", default: 0.04, min: 0, max: 0.5, step: 0.005, description: "Smallest picture change that starts a new scene.", visibleIf: (v) => !v.perFrame },
+  { name: "sceneRatio", label: "Scene cut ratio", type: "float", default: 3, min: 1, max: 10, step: 0.5, description: "A cut must also be this many times the recent average change.", visibleIf: (v) => !v.perFrame },
+  { name: "minSceneLen", label: "Shortest scene (frames)", type: "int", default: 8, min: 1, max: 240, visibleIf: (v) => !v.perFrame },
+  {
+    name: "percentiles",
+    label: "Percentiles",
+    type: "enum",
+    default: "hdr10plus",
+    options: [
+      { value: "hdr10plus", label: "HDR10+ convention" },
+      { value: "plain", label: "plain percentiles" },
+    ],
+    description: "HDR10+ convention: slot 5 holds the 99.99 % peak, slot 10 the share of pixels up to 100 nits, slot 99 the 99.98 % value.",
+  },
+  { name: "saveJson", label: "Keep the JSON", type: "bool", default: false, description: "Save the measured metadata next to the output (<name>.hdr10plus.json)." },
+];
+
+function Hdr10PlusInspector({ id, d }: { id: string; d: Hdr10PlusNodeData }) {
+  const update = useUpdate<Hdr10PlusNodeData>(id);
+  const values = d as unknown as ParamValues;
+  return (
+    <>
+      <p className="muted small">Adds HDR10+ dynamic metadata to an HEVC or AV1 stream. The job measures the frames on the frames pad, encodes, then writes the metadata into every frame of the output. Audio, subtitles and timestamps are kept.</p>
+      <Field label="Metadata" hint="Measure the video, or use an HDR10+ JSON file (hdr10plus_tool, DaVinci Resolve).">
+        <select value={d.source} onChange={(e) => update({ source: e.target.value as Hdr10PlusNodeData["source"] })}>
+          <option value="analyse">Measure the frames</option>
+          <option value="json">From a JSON file</option>
+        </select>
+      </Field>
+      {d.source === "json" ? (
+        <ParamField
+          def={{ name: "jsonPath", label: "JSON file", type: "file", default: "", placeholder: "/path/to/hdr10plus.json", fileFilters: [{ name: "HDR10+ JSON", extensions: ["json"] }] }}
+          value={d.jsonPath}
+          onChange={(v) => update({ jsonPath: String(v) })}
+        />
+      ) : (
+        <Section title="Analysis">
+          {HDR10PLUS_ANALYSIS.filter((p) => isParamVisible(p, values)).map((p) => (
+            <ParamField key={p.name} def={p} value={values[p.name]} onChange={(v) => update({ [p.name]: v } as Partial<Hdr10PlusNodeData>)} />
+          ))}
+        </Section>
+      )}
     </>
   );
 }

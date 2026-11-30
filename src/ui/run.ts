@@ -5,6 +5,9 @@ import { RUN_PREFIX } from "./derived";
 import { OutputInfoParser, parseProgress } from "./jobInfo";
 import { jobDevices, usesNvidiaGpu } from "../model/devices";
 import { cancelAllPreviews } from "./previews";
+import type { GNode, Graph } from "../model/types";
+import { hdr10plusPlan, type Hdr10PlusPlan } from "../serializer/hdr10plus";
+import { hdr10plusSteps, runHdr10PlusJob } from "./hdr10plusJob";
 
 const MAX_LOG = 3000;
 let seq = 0;
@@ -33,9 +36,13 @@ export async function startRun(ser: SerializeResult, errors: number): Promise<st
     const node = st.nodes.find((x) => x.id === nid);
     return node?.data.kind === "input" ? node.data.path.trim() : "";
   }).filter(Boolean);
-  const devices = jobDevices({ nodes: st.nodes, edges: st.edges }, ser);
+  const graph: Graph = { nodes: st.nodes as GNode[], edges: st.edges };
+  const devices = jobDevices(graph, ser);
   // GPU names for the popup; the list is otherwise only loaded when a GPU picker is shown
   if (usesNvidiaGpu(devices) && !st.gpusState) void st.loadGpus();
+  // HDR10+ streams: extra steps around the encode (ui/hdr10plusJob.ts)
+  const plan = hdr10plusPlan(graph, ser);
+  const hdr = plan.outputs.length > 0;
   st.addJob({
     id,
     seq: n,
@@ -46,21 +53,34 @@ export async function startRun(ser: SerializeResult, errors: number): Promise<st
     outputs,
     streams: [],
     devices,
+    steps: hdr ? hdr10plusSteps(plan, (nid) => `#${plan.analyses.findIndex((a) => a.nodeId === nid) + 1}`) : undefined,
     log: [`$ ffmpeg ${args.join(" ")}`],
     startedAt: Date.now(),
     z: 0,
   });
   const patch = (fn: (j: JobState) => Partial<JobState>) => useGraph.getState().updateJob(id, fn);
+  const log = (line: string) => patch((j) => ({ log: j.log.length >= MAX_LOG ? [...j.log.slice(-MAX_LOG + 1), line] : [...j.log, line] }));
   const parser = new OutputInfoParser();
+  const handlers = (onDone: (success: boolean, code: number | null) => void): ipc.JobHandlers => ({
+    onProgress: (v) => patch(() => parseProgress(v, duration)),
+    onLog: (line) =>
+      patch((j) => ({
+        log: j.log.length >= MAX_LOG ? [...j.log.slice(-MAX_LOG + 1), line] : [...j.log, line],
+        ...(parser.feed(line) ? { streams: [...parser.streams] } : {}),
+      })),
+    onDone,
+  });
+
+  if (hdr) {
+    void runHdr10Plus(id, graph, plan, args, handlers, patch, log);
+    return id;
+  }
   try {
-    await ipc.runJob(id, args, st.settings, {
-      onProgress: (v) => patch(() => parseProgress(v, duration)),
-      onLog: (line) =>
-        patch((j) => ({
-          log: j.log.length >= MAX_LOG ? [...j.log.slice(-MAX_LOG + 1), line] : [...j.log, line],
-          ...(parser.feed(line) ? { streams: [...parser.streams] } : {}),
-        })),
-      onDone: (success, code) =>
+    await ipc.runJob(
+      id,
+      args,
+      st.settings,
+      handlers((success, code) =>
         patch((j) => ({
           running: false,
           stopping: false,
@@ -69,11 +89,72 @@ export async function startRun(ser: SerializeResult, errors: number): Promise<st
           result: success && !j.stopping ? "success" : j.stopping ? "cancelled" : "failed",
           log: [...j.log, success ? (j.stopping ? "■ stopped" : "✔ finished") : `✖ ffmpeg exited with code ${code ?? "?"}`],
         })),
-    });
+      ),
+    );
   } catch (e) {
     patch((j) => ({ running: false, endedAt: Date.now(), result: "failed", log: [...j.log, `✖ ${String(e)}`] }));
   }
   return id;
+}
+
+/** Stops the HDR10+ steps of a job (analysis, inject …), by job id. */
+const stepStoppers = new Map<string, () => Promise<void>>();
+
+async function runHdr10Plus(
+  id: string,
+  graph: Graph,
+  plan: Hdr10PlusPlan,
+  args: string[],
+  handlers: (onDone: (success: boolean, code: number | null) => void) => ipc.JobHandlers,
+  patch: (fn: (j: JobState) => Partial<JobState>) => void,
+  log: (line: string) => void,
+) {
+  const settings = useGraph.getState().settings;
+  const job = () => useGraph.getState().jobs.find((x) => x.id === id);
+  let encodeRunning = false;
+  const result = await runHdr10PlusJob({
+    jobId: id,
+    graph,
+    plan,
+    ipc: {
+      runJob: (stepId, a, h) => ipc.runJob(stepId, a, settings, h),
+      crop: (stepId, commands, blackLevel, p) => ipc.hdr10plusCrop(stepId, commands, blackLevel, settings, p),
+      analyse: (stepId, req, p) => ipc.hdr10plusAnalyse(stepId, req, settings, p),
+      inject: (stepId, req, p) => ipc.hdr10plusInject(stepId, req, p),
+      cancel: (stepId) => ipc.cancelJob(stepId),
+      removeTempFiles: (paths) => ipc.removeTempFiles(paths),
+    },
+    encode: () =>
+      new Promise<boolean>((resolve) => {
+        encodeRunning = true;
+        const done = (success: boolean, code: number | null) => {
+          encodeRunning = false;
+          log(success ? "✔ encode finished" : `✖ ffmpeg exited with code ${code ?? "?"}`);
+          resolve(success);
+        };
+        ipc.runJob(id, args, settings, handlers(done)).catch((e) => {
+          log(`✖ ${String(e)}`);
+          encodeRunning = false;
+          resolve(false);
+        });
+      }),
+    stopEncode: async () => {
+      if (encodeRunning) await ipc.cancelJob(id);
+    },
+    stopped: () => !!job()?.stopping,
+    onStop: (stopAll) => stepStoppers.set(id, stopAll),
+    setStep: (key, p) => patch((j) => ({ steps: j.steps?.map((s) => (s.key === key ? { ...s, ...p } : s)) })),
+    log,
+  });
+  stepStoppers.delete(id);
+  patch((j) => ({
+    running: false,
+    stopping: false,
+    endedAt: Date.now(),
+    progress: result === "success" ? 1 : j.progress,
+    result,
+    log: [...j.log, result === "success" ? "✔ finished" : result === "cancelled" ? "■ stopped (the output was not written)" : "✖ failed"],
+  }));
 }
 
 /** Asks ffmpeg to stop (it finalizes the file, then is killed after 3 s if needed). */
@@ -81,7 +162,7 @@ export async function cancelRun(id: string) {
   const j = useGraph.getState().jobs.find((x) => x.id === id);
   if (!j?.running || j.stopping) return;
   useGraph.getState().updateJob(id, () => ({ stopping: true }));
-  await ipc.cancelJob(id);
+  await Promise.all([ipc.cancelJob(id), stepStoppers.get(id)?.()]);
 }
 
 const samePath = (a: string, b: string) => a.replace(/\\/g, "/").toLowerCase() === b.replace(/\\/g, "/").toLowerCase();

@@ -169,7 +169,7 @@ describe("palette search", () => {
     const keys = paletteSections().flatMap((s) => s.items.map((i) => i.key));
     expect(keys.sort()).toEqual(PALETTE_ITEMS.map((i) => i.key).sort());
     expect(paletteSections().every((s) => DEFAULT_OPEN.has(s.id) || s.items.length)).toBe(true);
-    expect(paletteSections()[0]).toMatchObject({ title: "Input / Output", items: ["input", "encoder:video", "encoder:audio", "encoder:subtitle", "encparams:video", "encparams:audio", "encparams:subtitle", "muxer", "preview"].map((key) => ({ key })) });
+    expect(paletteSections()[0]).toMatchObject({ title: "Input / Output", items: ["input", "encoder:video", "encoder:audio", "encoder:subtitle", "encparams:video", "encparams:audio", "encparams:subtitle", "muxer", "preview", "hdr10plus"].map((key) => ({ key })) });
     expect(paletteSections().some((s) => s.id === "output" || s.id === "encoders")).toBe(false);
   });
 
@@ -185,7 +185,9 @@ describe("palette search", () => {
     const videoFrames = { side: "source" as const, type: { domain: "frames" as const, media: "video" as const } };
     expect(PALETTE_ITEMS.filter((it) => matchingPad(it.spec, videoFrames) !== undefined).map((i) => i.key)).toContain("preview");
     const packets = { side: "source" as const, type: { domain: "packets" as const, media: "video" as const } };
-    expect(PALETTE_ITEMS.filter((it) => matchingPad(it.spec, packets) !== undefined).map((i) => i.key)).toEqual(["muxer"]);
+    expect(PALETTE_ITEMS.filter((it) => matchingPad(it.spec, packets) !== undefined).map((i) => i.key)).toEqual(["muxer", "hdr10plus"]);
+    const audioPackets = { side: "source" as const, type: { domain: "packets" as const, media: "audio" as const } };
+    expect(PALETTE_ITEMS.filter((it) => matchingPad(it.spec, audioPackets) !== undefined).map((i) => i.key)).toEqual(["muxer"]);
     // dragging backwards from an encoder's input: anything producing video frames
     const fromEncoderInput = { side: "target" as const, type: { domain: "frames" as const, media: "video" as const } };
     expect(matchingPad({ kind: "filter", defId: "concat" }, fromEncoderInput)).toBe("v0");

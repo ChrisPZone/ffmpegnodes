@@ -18,7 +18,7 @@ import { encoderOnGpuFrames, gpuResidency, transferInto, uploadDevice } from "..
 import { cudaUploadFormat } from "../model/format";
 import { negotiate } from "../validation/negotiate";
 import { getEncoderSchema, isParamVisible, withDefaults } from "../nodes/defs/encoders";
-import { findPad, getPads, parseInputPad, typeRelativeIndex } from "../nodes/defs";
+import { findPad, getPads, HDR10PLUS_IN, parseInputPad, typeRelativeIndex } from "../nodes/defs";
 import { isMp4Family, needsExplicitFormat, resolveFormat } from "../validation/compat";
 import { FilterGraphBuilder, type FrameSource, type Label } from "./filtergraph";
 
@@ -32,6 +32,14 @@ export interface StreamJob {
   source:
     | { kind: "copy"; inputId: string; streamIndex: number }
     | { kind: "encode"; encoderId: string; frames?: FrameSource };
+  /** The HDR10+ node the packets pass through on their way to the Output. */
+  hdr10plus?: string;
+}
+
+/** "C:/v/movie.mkv" → "C:/v/movie.hdr10plus-tmp.mkv": where an Output with HDR10+ streams is written first. */
+export function hdr10plusTempPath(path: string, suffix = ""): string {
+  const m = /^(.*?)(\.[^./\\]*)?$/.exec(path)!;
+  return `${m[1]}.hdr10plus-tmp${suffix}${m[2] ?? ""}`;
 }
 
 export interface SerializeResult {
@@ -39,8 +47,11 @@ export interface SerializeResult {
   diagnostics: Diagnostic[];
   jobs: StreamJob[];
   inputOrder: string[];
-  /** Output files in command order; `streams` are their mapped streams in -map order (ffmpeg's #file:index). */
-  outputs: { nodeId: string; path: string; streams: StreamJob[] }[];
+  /**
+   * Output files in command order; `streams` are their mapped streams in -map order (ffmpeg's #file:index).
+   * An Output with HDR10+ streams is written to `tempPath`; the job then injects the metadata and writes `path`.
+   */
+  outputs: { nodeId: string; path: string; tempPath?: string; streams: StreamJob[] }[];
   /** Expected output duration in seconds, for progress display. */
   durationSec?: number;
 }
@@ -102,8 +113,21 @@ export function serialize(input: Graph): SerializeResult {
   for (const m of muxers) {
     const counters: Partial<Record<Media, number>> = {};
     for (const slot of m.data.slots) {
-      const e = incoming(m.id, slot.id);
-      if (!e) continue;
+      const slotEdge = incoming(m.id, slot.id);
+      if (!slotEdge) continue;
+      let e = slotEdge;
+      // an HDR10+ node passes its packets through: the stream comes from what feeds it
+      let hdr10plus: string | undefined;
+      if (nodes.get(e.source)?.data.kind === "hdr10plus") {
+        hdr10plus = e.source;
+        const up = incoming(e.source, HDR10PLUS_IN);
+        if (!up) continue; // reported by validate()
+        if (nodes.get(up.source)?.data.kind === "hdr10plus") {
+          diagnostics.push({ severity: "error", nodeId: hdr10plus, message: "Only one HDR10+ node per stream." });
+          continue;
+        }
+        e = up;
+      }
       const src = nodes.get(e.source);
       const pad = findPad(src, e.sourceHandle, "source");
       if (!src || !pad) {
@@ -112,7 +136,7 @@ export function serialize(input: Graph): SerializeResult {
       }
       const media = pad.type.media as Media;
       const outIndex = (counters[media] = (counters[media] ?? -1) + 1);
-      const base = { muxerId: m.id, slotId: slot.id, edgeId: e.id, media, outIndex };
+      const base = { muxerId: m.id, slotId: slot.id, edgeId: slotEdge.id, media, outIndex, ...(hdr10plus ? { hdr10plus } : {}) };
       if (src.data.kind === "input" && pad.type.domain === "packets") {
         jobs.push({ ...base, source: { kind: "copy", inputId: src.id, streamIndex: parseInputPad(pad.id)!.streamIndex } });
       } else if (src.data.kind === "encoder" && (src.data as ResolvedEncoderData).missingParams) {
@@ -214,6 +238,7 @@ export function serialize(input: Graph): SerializeResult {
     if (!m.data.path.trim()) {
       diagnostics.push({ severity: "error", nodeId: m.id, message: "Output has no file name." });
     }
+    const tempPath = mine.some((j) => j.hdr10plus) && m.data.path.trim() ? hdr10plusTempPath(m.data.path.trim()) : undefined;
     const mapped: StreamJob[] = [];
     for (const j of mine) {
       const spec = `${MEDIA_LETTER[j.media]}:${j.outIndex}`;
@@ -252,8 +277,8 @@ export function serialize(input: Graph): SerializeResult {
     for (const kv of m.data.metadata) {
       if (kv.key.trim()) outArgs.push("-metadata", `${kv.key.trim()}=${kv.value}`);
     }
-    outArgs.push(m.data.path.trim());
-    outputs.push({ nodeId: m.id, path: m.data.path.trim(), streams: mapped });
+    outArgs.push(tempPath ?? m.data.path.trim());
+    outputs.push({ nodeId: m.id, path: m.data.path.trim(), ...(tempPath ? { tempPath } : {}), streams: mapped });
     if (mine.filter((j) => j.source.kind === "encode").length > 0) {
       const encoders = mine.flatMap((j) => (j.source.kind === "encode" ? [j.source.encoderId] : []));
       const shared = encoders.filter((id) => jobs.some((o) => o.muxerId !== m.id && o.source.kind === "encode" && o.source.encoderId === id));

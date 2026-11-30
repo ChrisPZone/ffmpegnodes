@@ -344,6 +344,14 @@ button.copy svg { width: 14px; height: 14px; display: block; }
 .media-chip.media-data { background: var(--media-data); }
 .media-chip.media-attachment { background: var(--media-attachment); }
 .job-error { margin: 0; padding: 6px 8px; background: rgba(255, 93, 93, 0.08); border: 1px solid rgba(255, 93, 93, 0.35); border-radius: 5px; color: #ffb3b3; font-size: 11px; white-space: pre-wrap; word-break: break-word; }
+.job-steps { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); }
+.job-step { display: grid; grid-template-columns: 9px auto 1fr auto; align-items: center; gap: 8px; padding: 4px 8px; font-size: 12px; border-bottom: 1px solid var(--border); }
+.job-step:last-child { border-bottom: 0; }
+.job-step.waiting { color: var(--muted); }
+.job-step-label { white-space: nowrap; }
+.job-step-detail { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.job-step.failed .job-step-detail { color: #ffb3b3; }
+.job-step-state { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 11px; }
 .job-foot { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--border); background: #262930; }
 
 /* Toolbar job indicators */

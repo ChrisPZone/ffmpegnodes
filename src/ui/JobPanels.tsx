@@ -1,7 +1,7 @@
 // Floating progress popups, one per job. They can be dragged, minimized (restore from the
 // toolbar) and closed once the job has ended.
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { useGraph, type JobState } from "../store/graph";
+import { useGraph, type JobState, type JobStep } from "../store/graph";
 import { deviceLabel, deviceStages, type Device } from "../model/devices";
 import { describeStream, fmtBytes, fmtDuration, splitPath, timeLeft } from "./jobInfo";
 import { cancelRun } from "./run";
@@ -24,6 +24,9 @@ export const statusText = (j: JobState) =>
   j.running ? (j.stopping ? "Stopping…" : "Running") : j.result === "success" ? "Done" : j.result === "cancelled" ? "Stopped" : "Failed";
 
 export const statusClass = (j: JobState) => (j.running ? "running" : j.result ?? "failed");
+
+const STEP_DOT: Record<JobStep["state"], string> = { waiting: "", running: "running", done: "success", failed: "failed", cancelled: "cancelled" };
+const STEP_TEXT: Record<JobStep["state"], string> = { waiting: "waiting", running: "running", done: "done", failed: "failed", cancelled: "stopped" };
 
 /** Re-renders every second while `on`, for the elapsed / time-left clocks. */
 function useTick(on: boolean) {
@@ -103,6 +106,21 @@ function JobPanel({ job: j }: { job: JobState }) {
           <div className="bar" style={{ width: `${pct ?? (j.running ? 100 : 0)}%` }} data-indeterminate={pct === undefined && j.running} />
           <span>{pct !== undefined ? `${pct.toFixed(1)}%` : j.running ? "Running (length unknown)" : statusText(j)}</span>
         </div>
+
+        {j.steps && (
+          <div className="job-steps">
+            {j.steps.map((s) => (
+              <div key={s.key} className={`job-step ${s.state}`}>
+                <span className={`job-dot ${STEP_DOT[s.state]}`} />
+                <span className="job-step-label">{s.label}</span>
+                <span className="job-step-detail" title={s.detail}>
+                  {s.detail ?? ""}
+                </span>
+                <span className="job-step-state">{s.state === "running" && s.progress !== undefined ? `${Math.round(s.progress * 100)}%` : STEP_TEXT[s.state]}</span>
+              </div>
+            ))}
+          </div>
+        )}
 
         {j.devices && deviceStages(j.devices).length > 0 && (
           <div className="job-devices">

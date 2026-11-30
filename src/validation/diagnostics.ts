@@ -1,13 +1,14 @@
 // Graph-level checks beyond "does it serialize": availability, codec/container fit,
 // profile vs pixel format, implicit conversions.
 import { TEN_BIT_PIX_FMTS } from "../model/format";
-import { encoderOnGpuFrames, gpuResidency, isGpuEncoder, transferInto } from "../model/hw";
-import type { Capabilities, Diagnostic, GNode, GpuInfo, Graph, InputNodeData, MuxerNodeData, ResolvedEncoderData } from "../model/types";
+import { encoderOnGpuFrames, gpuResidency, isGpuEncoder, transferInto, upstreamInput } from "../model/hw";
+import type { Capabilities, Diagnostic, GNode, GpuInfo, Graph, Hdr10PlusNodeData, InputNodeData, MuxerNodeData, ResolvedEncoderData } from "../model/types";
 import { resolveEncoders } from "../model/encoders";
 import { inactiveNodes } from "../model/active";
 import { letterboxDiagnostics, LETTERBOX_ID } from "../model/letterbox";
 import { isSequencePattern, toFramePattern } from "../model/sequence";
-import { encoderDefaults, getPads, nodeTitle } from "../nodes/defs";
+import { encoderDefaults, getPads, HDR10PLUS_FRAMES, HDR10PLUS_IN, nodeTitle } from "../nodes/defs";
+import { parseCrop } from "../serializer/hdr10plus";
 import { filterDefOf } from "../nodes/defs/generic";
 import { DEEP_IMAGE_PIX_FMT, EIGHT_BIT_IMAGE_FMTS, getEncoderSchema, isParamVisible, withDefaults } from "../nodes/defs/encoders";
 import type { SerializeResult } from "../serializer";
@@ -123,6 +124,7 @@ export function validate(graph: Graph, ser: SerializeResult, neg: Negotiation, c
         out.push({ severity: "warning", nodeId: n.id, message: "Filter output is not used." });
       }
     }
+    if (d.kind === "hdr10plus") checkHdr10Plus(g, n as GNode<Hdr10PlusNodeData>, out);
     if (d.kind === "encoder") {
       checkEncoder(n as GNode<ResolvedEncoderData>, out, caps, (pad) => {
         const e = inEdge(n.id, pad);
@@ -148,6 +150,9 @@ export function validate(graph: Graph, ser: SerializeResult, neg: Negotiation, c
     }
     const c = checkCompat(fmt, j.media, codecId);
     if (c.level !== "ok") out.push({ severity: c.level, nodeId: m.id, edgeId: j.edgeId, message: c.message! });
+    if (j.hdr10plus && codecId && codecId !== "hevc" && codecId !== "av1") {
+      out.push({ severity: "error", nodeId: j.hdr10plus, message: `HDR10+ needs HEVC or AV1; this stream is ${codecId}.` });
+    }
     if (fmt === "image2" && j.media === "video") {
       const ic = checkImageCodec(m.data.path, codecId);
       if (ic.level !== "ok") {
@@ -215,6 +220,37 @@ export function validate(graph: Graph, ser: SerializeResult, neg: Negotiation, c
     if (n.data.kind === "muxer" && n.data.disabled) kept.push({ severity: "info", nodeId: n.id, message: "Disabled: this Output is not rendered." });
   }
   return dedupe(kept);
+}
+
+/** HDR10+ node wiring and source; the codec is checked per output stream in validate(). */
+function checkHdr10Plus(g: Graph, n: GNode<Hdr10PlusNodeData>, out: Diagnostic[]) {
+  const d = n.data;
+  const inEdge = (pad: string) => g.edges.find((e) => e.target === n.id && e.targetHandle === pad);
+  const packets = inEdge(HDR10PLUS_IN);
+  if (!packets) out.push({ severity: "error", nodeId: n.id, message: "Connect the encoded video to the packets input." });
+  if (!g.edges.some((e) => e.source === n.id)) out.push({ severity: "warning", nodeId: n.id, message: "Connect the packets output to an Output." });
+  if (d.source === "json") {
+    if (!d.jsonPath.trim()) out.push({ severity: "error", nodeId: n.id, message: "Pick an HDR10+ JSON file." });
+  } else {
+    const frames = inEdge(HDR10PLUS_FRAMES);
+    if (!frames) {
+      out.push({ severity: "error", nodeId: n.id, message: "Connect the frames to analyse (normally the encoder's input)." });
+    } else if (packets && g.nodes.find((x) => x.id === packets.source)?.data.kind === "encoder") {
+      const enc = g.edges.find((e) => e.target === packets.source && e.targetHandle === "in");
+      if (enc && (enc.source !== frames.source || enc.sourceHandle !== frames.sourceHandle)) {
+        out.push({ severity: "warning", nodeId: n.id, message: "The analysed frames are not the ones the encoder gets; the metadata may not fit the video." });
+      }
+    }
+    if (d.crop !== "auto" && d.crop !== "none" && !parseCrop(d.crop)) {
+      out.push({ severity: "error", nodeId: n.id, message: `Black bars: "${d.crop}" is not auto, none or W:H:X:Y.` });
+    }
+  }
+  // HDR10+ describes PQ (HDR10) video
+  const input = upstreamInput(g, n.id);
+  const trcs = (input?.data.probe?.streams ?? []).filter((s) => s.codec_type === "video").map((s) => (s as { color_transfer?: string }).color_transfer).filter(Boolean);
+  if (trcs.length && !trcs.includes("smpte2084")) {
+    out.push({ severity: "warning", nodeId: n.id, message: `The source video is ${trcs[0]}, not PQ (smpte2084). HDR10+ is meant for HDR10 video.` });
+  }
 }
 
 function checkEncoder(

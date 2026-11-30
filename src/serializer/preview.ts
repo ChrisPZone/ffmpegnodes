@@ -31,6 +31,30 @@ function isStill(d: InputNodeData): boolean {
 }
 
 /**
+ * The graph without its sinks (Outputs, Previews and HDR10+ nodes), for throw-away commands
+ * that wire their own pipe Output to some pad. Inputs seek `offset` seconds further (added to
+ * their own -ss, taken off their -t); single still images are not seeked.
+ */
+export function sinklessGraph(g: Graph, offset = 0): Graph | { error: string } {
+  const sinks = new Set(g.nodes.filter((n) => n.data.kind === "muxer" || n.data.kind === "preview" || n.data.kind === "hdr10plus").map((n) => n.id));
+  const nodes: GNode[] = [];
+  for (const n of g.nodes) {
+    if (sinks.has(n.id)) continue;
+    if (n.data.kind === "input" && offset > 0 && !isStill(n.data)) {
+      const o = n.data.options;
+      const t = o.t.trim() ? parseTime(o.t) : undefined;
+      if (t !== undefined && t - offset <= 0) {
+        return { error: `The time is past the end of the trimmed Input (-t ${o.t.trim()}).` };
+      }
+      const options = { ...o, ss: secs((parseTime(o.ss) ?? 0) + offset), t: t !== undefined ? secs(t - offset) : o.t };
+      nodes.push({ ...n, data: { ...n.data, options } });
+    } else nodes.push(n);
+  }
+  const edges: GEdge[] = g.edges.filter((e) => !sinks.has(e.source) && !sinks.has(e.target));
+  return { nodes, edges };
+}
+
+/**
  * The ffmpeg arguments that render the Preview node `previewId` as one PNG on stdout.
  * The preview time is added to every Input's own -ss (and taken off its -t), so the
  * seek stays a fast input seek. Filters that shift timestamps are not accounted for.
@@ -45,22 +69,9 @@ export function previewCommand(g: Graph, previewId: string): PreviewCommand {
   const offset = time ? parseTime(time) : 0;
   if (offset === undefined || offset < 0) return { args: [], error: `"${time}" is not a time. Use 00:03:45 or 55.` };
 
-  // the graph without Outputs and Previews; inputs seek to the preview time
-  const dropped = new Set(g.nodes.filter((n) => n.data.kind === "muxer" || n.data.kind === "preview").map((n) => n.id));
-  const nodes: GNode[] = [];
-  for (const n of g.nodes) {
-    if (dropped.has(n.id)) continue;
-    if (n.data.kind === "input" && offset > 0 && !isStill(n.data)) {
-      const o = n.data.options;
-      const t = o.t.trim() ? parseTime(o.t) : undefined;
-      if (t !== undefined && t - offset <= 0) {
-        return { args: [], error: `The time is past the end of the trimmed Input (-t ${o.t.trim()}).` };
-      }
-      const options = { ...o, ss: secs((parseTime(o.ss) ?? 0) + offset), t: t !== undefined ? secs(t - offset) : o.t };
-      nodes.push({ ...n, data: { ...n.data, options } });
-    } else nodes.push(n);
-  }
-  const edges: GEdge[] = g.edges.filter((e) => !dropped.has(e.source) && !dropped.has(e.target));
+  const branch = sinklessGraph(g, offset);
+  if ("error" in branch) return { args: [], error: branch.error };
+  const { nodes, edges } = branch;
 
   // PNG encoder + pipe Output on the preview's source pad
   const src = negotiate({ nodes, edges }).padFormat(feed.source, feed.sourceHandle ?? "");

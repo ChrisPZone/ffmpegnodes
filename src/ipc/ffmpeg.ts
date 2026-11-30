@@ -116,6 +116,72 @@ export async function runJob(jobId: string, args: string[], s: Settings, h: JobH
   }
 }
 
+// ---------------------------------------------------------------- HDR10+ steps (src-tauri/src/hdr10plus)
+// Each runs under its own step id in the job table, so cancelJob(stepId) stops it.
+
+export interface Hdr10PlusCropResult {
+  crop: { w: number; h: number; x: number; y: number } | null;
+  width: number;
+  height: number;
+  usable: number;
+  sampled: number;
+  warning?: string | null;
+}
+
+export interface Hdr10PlusAnalyseResult {
+  frames: number;
+  scenes: number;
+  width: number;
+  height: number;
+}
+
+export interface Hdr10PlusInjectResult {
+  frames: number;
+  metadata: number;
+  warning?: string | null;
+}
+
+/** Calls `onProgress(done, total)` for the "step:progress" events of `stepId` while `run` lasts. */
+async function withStepProgress<T>(stepId: string, onProgress: (done: number, total?: number) => void, run: () => Promise<T>): Promise<T> {
+  const un = await listen<{ jobId: string; done: number; total?: number | null }>("step:progress", (e) => {
+    if (e.payload.jobId === stepId) onProgress(e.payload.done, e.payload.total ?? undefined);
+  });
+  try {
+    return await run();
+  } finally {
+    un();
+  }
+}
+
+/** Black bars from one frame per command (see cropCommands). */
+export async function hdr10plusCrop(stepId: string, commands: string[][], blackLevel: number, s: Settings, onProgress: (done: number, total?: number) => void): Promise<Hdr10PlusCropResult> {
+  if (!isTauri()) return mockBackend.hdr10plusCrop(stepId, commands, onProgress);
+  return withStepProgress(stepId, onProgress, () => invoke<Hdr10PlusCropResult>("hdr10plus_crop", { jobId: stepId, ffmpegPath: opt(s.ffmpegPath), commands, blackLevel }));
+}
+
+/** Measures every frame of the analysis command and writes the HDR10+ JSON to `jsonOut`. */
+export async function hdr10plusAnalyse(
+  stepId: string,
+  req: { args: string[]; total?: number; options: Record<string, unknown>; jsonOut: string },
+  s: Settings,
+  onProgress: (done: number, total?: number) => void,
+): Promise<Hdr10PlusAnalyseResult> {
+  if (!isTauri()) return mockBackend.hdr10plusAnalyse(stepId, req.total, onProgress);
+  return withStepProgress(stepId, onProgress, () => invoke<Hdr10PlusAnalyseResult>("hdr10plus_analyse", { jobId: stepId, ffmpegPath: opt(s.ffmpegPath), ...req }));
+}
+
+/** Writes `output` = the video-only MP4 `input` with the metadata of `jsonPath` in every frame. */
+export async function hdr10plusInject(stepId: string, req: { input: string; output: string; jsonPath: string }, onProgress: (done: number, total?: number) => void): Promise<Hdr10PlusInjectResult> {
+  if (!isTauri()) return mockBackend.hdr10plusInject(stepId, onProgress);
+  return withStepProgress(stepId, onProgress, () => invoke<Hdr10PlusInjectResult>("hdr10plus_inject", { jobId: stepId, ...req }));
+}
+
+/** Deletes temporary files of an HDR10+ job (Rust refuses names without ".hdr10plus-tmp"). */
+export async function removeTempFiles(paths: string[]): Promise<void> {
+  if (!isTauri()) return;
+  await invoke("remove_temp_files", { paths });
+}
+
 export async function cancelJob(jobId: string): Promise<void> {
   if (!isTauri()) return mockBackend.cancel(jobId);
   await invoke("cancel_job", { jobId });

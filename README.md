@@ -17,6 +17,7 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
 - **?** help for every filter, encoder and option, from the official ffmpeg docs (works offline)
 - Checks before running: formats along each wire, container compatibility, one-click fixes
 - Automatic letterbox detection and crop
+- HDR10+ node: measures the video and adds HDR10+ dynamic metadata to HEVC or AV1, on the CPU or with NVENC
 - Preview nodes: see one frame at any point of the graph, with zoom and pan
 - Wizard that builds a complete recode graph in four steps
 - Live command preview, copyable for PowerShell or other shells
@@ -72,6 +73,10 @@ Built with Tauri 2 (Rust) and React.
   - **Output file:** container, stream order, per-stream language, title and disposition.
     - **Enabled switch** (on the node and in the Inspector): a disabled Output is left out of the command, together with the nodes that only feed it, which are dimmed. Handy for a quick test Output next to the real ones.
     - **Image sequences:** name the output like `frames_%05d.png` (or `.tif`, `.dpx`, `.exr`, `.jpg`) and pick the matching encoder under "Image sequences": 16-bit PNG/TIFF, 10-bit DPX, float EXR or JPEG. Set the first frame number, or write a single image. 10-bit video stays 10-bit unless you choose an 8-bit format, and the Problems list says so.
+  - **HDR10+:** adds HDR10+ dynamic metadata (SMPTE 2094-40) to an HEVC or AV1 stream from any encoder (x265, SVT-AV1, NVENC …) or a stream copy. Right-click a video encoder → *Add HDR10+* puts it between the encoder and the Output.
+    - The job measures the frames on its *frames* pad (normally the encoder's input) while it encodes: maxRGB percentiles, peaks and averages per scene or per frame. Black bars are found and left out first. You can also use an existing HDR10+ JSON (hdr10plus_tool, DaVinci Resolve).
+    - Then it writes the metadata into every frame and the final file. Audio, subtitles, chapters and timestamps are kept. No extra tools are needed.
+    - The measured JSON can be kept next to the output.
   - **Preview:** wire any video frames pad into it to see one frame of the graph at that point. ffmpeg renders just the nodes upstream of it. Click the thumbnail for a viewer with wheel zoom, drag to pan, and Fit / 50% / 1× / 2× / 4× (1× is one image pixel per screen pixel). Set the time in the Inspector, e.g. `00:03:45` or `55`. It re-renders shortly after the graph changes; switch that off for heavy graphs. Previews are not part of the command.
 - **Codecs:** libx264/libx265, SVT-AV1 (AV1 on the CPU), VP9 (libvpx) and ProRes (prores_ks); NVIDIA NVENC (H.264, HEVC, AV1) with GPU selection; AAC, libfdk_aac, Opus, MP3, AC-3, E-AC-3, FLAC, ALAC and PCM (16/24-bit, 32-bit float); mov_text, srt, ass and WebVTT; plus stream copy.
 - **GPU pipeline:** CUDA decoding, Scale (CUDA), then nvenc. Frames stay on the GPU whenever every step can use them.
@@ -142,11 +147,13 @@ End-to-end runs against a real ffmpeg are opt-in. They need `ffmpeg` / `ffprobe`
 FFMPEG_E2E=1 FFMPEG_E2E_NVENC=1 pnpm test
 ```
 
-The Rust side (process handling and letterbox detection):
+The Rust side (process handling, letterbox detection, HDR10+ analysis and inject):
 
 ```bash
 cd src-tauri && cargo test
 ```
+
+`FFMPEG_E2E=1` also runs the Rust HDR10+ round trips through real encoders (libx265, libsvtav1). `FFMPEG_E2E_NVENC=1` adds hevc_nvenc, and `FFMPEG_E2E_AV1_NVENC=1` adds av1_nvenc (RTX 40 or newer).
 
 ## Layout
 
@@ -165,6 +172,7 @@ cd src-tauri && cargo test
 | `src-tauri/src/ffmpeg.rs` | runs ffprobe/ffmpeg (argument lists only, never a shell), streams `-progress`, cancel, GPU list, filter help, folder listing |
 | `src-tauri/src/letterbox.rs` | black-bar detection on sampled frames |
 | `src-tauri/src/preview.rs` | renders one Preview frame to memory (PNG on stdout), cancellable per node |
+| `src-tauri/src/hdr10plus/` | HDR10+: frame statistics and scenes, black bars, JSON, metadata inject into MP4 samples (HEVC SEI / AV1 OBU) |
 
 ## Contributing
 

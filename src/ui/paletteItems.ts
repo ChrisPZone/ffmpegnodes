@@ -1,6 +1,6 @@
 // Everything the palette and the quick-add popup can create, plus search and pad matching.
 import type { Capabilities, EncoderMedia, NodeData, PadType } from "../model/types";
-import { getPads, newEncoderData, newEncoderParamsData, newFilterData, newInputData, newMuxerData, newPreviewData, padsCompatible } from "../nodes/defs";
+import { getPads, newEncoderData, newEncoderParamsData, newFilterData, newHdr10PlusData, newInputData, newMuxerData, newPreviewData, padsCompatible } from "../nodes/defs";
 import { FILTERS, type FilterCategory } from "../nodes/defs/filters";
 import { ioMedia, newGenericFilterData, offerGeneric, parseIo } from "../nodes/defs/generic";
 
@@ -12,7 +12,8 @@ export type PaletteSpec =
   | { kind: "encoder"; media: EncoderMedia }
   | { kind: "encparams"; media: EncoderMedia }
   | { kind: "muxer" }
-  | { kind: "preview" };
+  | { kind: "preview" }
+  | { kind: "hdr10plus" };
 
 export function createFromSpec(spec: PaletteSpec): NodeData {
   switch (spec.kind) {
@@ -30,6 +31,8 @@ export function createFromSpec(spec: PaletteSpec): NodeData {
       return newMuxerData();
     case "preview":
       return newPreviewData();
+    case "hdr10plus":
+      return newHdr10PlusData();
   }
 }
 
@@ -99,6 +102,16 @@ export const PALETTE_ITEMS: PaletteItem[] = [
   })),
   { key: "muxer", label: "Output file", hint: "mux", section: "input", keywords: ["mux", "save", "container", "mp4", "mkv", "export"], description: "The file to write.", spec: { kind: "muxer" } },
   { key: "preview", label: "Preview", hint: "one frame", media: "video", section: "input", keywords: ["preview", "viewer", "debug", "frame", "thumbnail", "image", "look"], description: "Shows one frame of the video at the wire it is connected to. Not part of the command.", spec: { kind: "preview" } },
+  {
+    key: "hdr10plus",
+    label: "HDR10+",
+    hint: "dynamic metadata",
+    media: "video",
+    section: "input",
+    keywords: ["hdr", "hdr10+", "hdr10plus", "dynamic metadata", "2094-40", "pq", "inject"],
+    description: "Measures the video and adds HDR10+ metadata to an HEVC or AV1 stream. Wire it between the encoder and the Output; right-click a video encoder → Add HDR10+ does that for you.",
+    spec: { kind: "hdr10plus" },
+  },
 ];
 
 /** Every filter of this ffmpeg build that has no curated node, as generic items. */

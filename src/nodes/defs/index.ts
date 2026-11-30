@@ -8,6 +8,7 @@ import {
   type FilterNodeData,
   type GEdge,
   type GNode,
+  type Hdr10PlusNodeData,
   type InputNodeData,
   type Media,
   type MuxerNodeData,
@@ -141,11 +142,35 @@ export function getPads(node: GNode): NodePads {
       };
     case "preview":
       return { inputs: [{ id: PREVIEW_PAD, label: "frames", type: { domain: "frames", media: "video" } }], outputs: [] };
+    case "hdr10plus":
+      return {
+        inputs: [
+          { id: HDR10PLUS_IN, label: "packets", type: { domain: "packets", media: "video" } },
+          { id: HDR10PLUS_FRAMES, label: d.source === "json" ? "frames (unused)" : "frames to analyse", type: { domain: "frames", media: "video" } },
+        ],
+        outputs: [{ id: HDR10PLUS_OUT, label: "packets", type: { domain: "packets", media: "video" } }],
+      };
   }
 }
 
 /** The frames pad of a Preview node. */
 export const PREVIEW_PAD = "in";
+
+/** HDR10+ node pads: encoded video in and out, and the frames that are measured. */
+export const HDR10PLUS_IN = "in";
+export const HDR10PLUS_FRAMES = "frames";
+export const HDR10PLUS_OUT = "out";
+
+/**
+ * What feeds an Output slot through `e`: the encoder or Input behind it, looking through an
+ * HDR10+ node (which passes its packets on).
+ */
+export function slotSource(g: { nodes: GNode[]; edges: GEdge[] }, e: GEdge): { node?: GNode; edge: GEdge; hdr10plus?: string } {
+  const n = g.nodes.find((x) => x.id === e.source);
+  if (n?.data.kind !== "hdr10plus") return { node: n, edge: e };
+  const up = g.edges.find((x) => x.target === n.id && x.targetHandle === HDR10PLUS_IN);
+  return { node: up && g.nodes.find((x) => x.id === up.source), edge: up ?? e, hdr10plus: n.id };
+}
 
 export function findPad(node: GNode | undefined, padId: string | null | undefined, side: "source" | "target"): PadDef | undefined {
   if (!node || !padId) return undefined;
@@ -165,7 +190,7 @@ export function nodeMedia(d: NodeData): Media | undefined {
     return m === "av" ? undefined : m;
   }
   if (d.kind === "encoder" || d.kind === "encparams") return d.media;
-  if (d.kind === "preview") return "video";
+  if (d.kind === "preview" || d.kind === "hdr10plus") return "video";
   return undefined;
 }
 
@@ -183,6 +208,8 @@ export function nodeTitle(d: NodeData): string {
       return "Output";
     case "preview":
       return "Preview";
+    case "hdr10plus":
+      return "HDR10+";
   }
 }
 
@@ -224,6 +251,24 @@ export function newMuxerData(path = ""): MuxerNodeData {
 
 export function newPreviewData(): PreviewNodeData {
   return { kind: "preview", time: "", auto: true };
+}
+
+export function newHdr10PlusData(): Hdr10PlusNodeData {
+  return {
+    kind: "hdr10plus",
+    source: "analyse",
+    jsonPath: "",
+    analysisWidth: 960,
+    crop: "auto",
+    cropSamples: 24,
+    blackLevel: 10,
+    sceneThreshold: 0.04,
+    sceneRatio: 3,
+    minSceneLen: 8,
+    perFrame: false,
+    percentiles: "hdr10plus",
+    saveJson: false,
+  };
 }
 
 /**

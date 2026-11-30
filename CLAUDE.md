@@ -7,7 +7,7 @@ ffmpegnodes: a Tauri 2 + React 19 + React Flow (@xyflow/react) node editor that 
 - `pnpm typecheck`: tsc. Note that `src/serializer/ffmpeg.e2e.test.ts` is excluded from tsconfig, so typecheck does not cover it.
 - `pnpm test`: vitest unit tests.
 - `FFMPEG_E2E=1 pnpm test`: also runs real ffmpeg/ffprobe end-to-end tests. Add `FFMPEG_E2E_NVENC=1` for the NVENC/CUDA ones; this machine has an NVIDIA GPU.
-- `cargo test` in `src-tauri/`: Rust tests (process layer, letterbox detection).
+- `cargo test` in `src-tauri/`: Rust tests (process layer, letterbox detection, HDR10+). With `FFMPEG_E2E=1` it also runs the HDR10+ round trips through libx265 and libsvtav1; add `FFMPEG_E2E_NVENC=1` for hevc_nvenc and `FFMPEG_E2E_AV1_NVENC=1` for av1_nvenc (RTX 40+; this machine has one).
 - Browser preview: the `web` config in `.claude/launch.json` runs `pnpm dev` on port 1420. ffprobe, ffmpeg and letterbox detection are mocked there (`src/ipc/mock.ts`). In browser mode the file pickers and confirm use `window.prompt` / `window.confirm`. An ffmpeg or ffprobe path in Settings that contains `missing` makes the mock fail, to show the "not found" warning under the settings button.
 - Desktop app: `pnpm tauri dev`.
 - `pnpm gen:docs [tag]`: regenerates the bundled ffmpeg docs (default: the newest FFmpeg release). It refuses to write when the result looks broken; `-- --force` overrides.
@@ -79,6 +79,13 @@ ffmpegnodes: a Tauri 2 + React 19 + React Flow (@xyflow/react) node editor that 
   - Rust `render_frame` returns the PNG bytes as a raw IPC response; no temp files. Processes are keyed `window:node` (`src/ui/previews.ts`), and a newer render with the same key kills the old one.
   - Images live in `usePreviews` (`src/ui/previews.ts`), never in node data, so they are not saved. `startPreviews` re-renders auto Previews 500 ms after a change, only when the command changed.
   - The viewer's zoom math is in `src/ui/imageView.ts`; "1×" is one image pixel per device pixel.
+- **HDR10+ nodes** (`kind: "hdr10plus"`): pads `in` (video packets), `frames` (video frames to measure) and `out` (packets). They are not sinks and not filters: packets pass through.
+  - The serializer looks through the node: the slot's `StreamJob` gets the real encode/copy source plus `hdr10plus: nodeId`. Use `slotSource` (`src/nodes/defs`) where UI code describes a slot. Two in a row are an error.
+  - An Output with HDR10+ streams writes to `hdr10plusTempPath(path)` (`<name>.hdr10plus-tmp.<ext>`); `ser.outputs[k].tempPath` is set.
+  - `src/serializer/hdr10plus.ts` (pure): `analysisCommand` / `cropCommands` build throw-away graphs like `previewCommand` (via `sinklessGraph` in `preview.ts`), with a `wrapped_avframe` encoder to a 10-bit `yuv4mpegpipe` on `pipe:1` (`-strict -1`), so GPU→CPU transfers come from the normal serializer. `hdr10plusPlan(g, ser)` gives the analyses, the per-stream extract args (video-only MP4), the remux args and the temp files.
+  - The job (`src/ui/hdr10plusJob.ts`, IPC injected for tests): [black bars] → measure per node, in parallel with the encode; then per Output extract → Rust inject → remux; temp files are deleted at the end. Steps run under ids `<jobId>:<step>` in the shared job table; `JobHandle::Task` (`src-tauri/src/hdr10plus/mod.rs`) makes `cancel_job` stop them. `JobState.steps` are the rows in the popup.
+  - Rust (`src-tauri/src/hdr10plus/`): `stats.rs` measures maxRGB histograms, MaxScl and averages per frame and groups frames into scenes (LLC percentile slots), `mp4.rs` rewrites samples of a single-track MP4 keeping stts/ctts (ffmpeg can't remux raw HEVC with B-frames: its timestamps get lost), `inject.rs` adds an HEVC prefix SEI (from the `hdr10plus` crate) or an AV1 metadata OBU per frame in presentation order and removes old HDR10+.
+  - In the remux, one `-map_metadata:s:N` turns off ffmpeg's default per-stream metadata copy, so every stream gets one.
 - **Devices** (GPU/CPU per stage and stream): `jobDevices(graph, ser)` in `src/model/devices.ts` derives them from the rules in `src/model/hw.ts`.
   - An unset CUDA device is GPU 0; nvenc without `gpu` is "auto".
   - A cuda-decoded Input's video reports the NVDEC surface format (`cudaSurfaceFormat`: nv12, p010le …) in `negotiate`, also when its frames are not kept on the GPU, because ffmpeg downloads them in that format. `hw: "cuda"` is set only when they stay resident.

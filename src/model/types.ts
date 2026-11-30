@@ -281,13 +281,43 @@ export interface PreviewNodeData {
   [k: string]: unknown;
 }
 
+/**
+ * Adds HDR10+ dynamic metadata to an HEVC or AV1 stream (see serializer/hdr10plus.ts).
+ * Packets pass through; the "frames" pad is what gets measured, normally the encoder's input.
+ */
+export interface Hdr10PlusNodeData {
+  kind: "hdr10plus";
+  /** "analyse": measure the frames on the "frames" pad; "json": use an existing metadata file. */
+  source: "analyse" | "json";
+  /** HDR10+ JSON (hdr10plus_tool / Resolve format) for source "json". */
+  jsonPath: string;
+  /** Frames are scaled down to this width for the analysis. */
+  analysisWidth: number;
+  /** "auto" (detect black bars), "none", or "W:H:X:Y" in pixels of the frames pad. */
+  crop: string;
+  cropSamples: number;
+  /** 10-bit luma above black (64) that still counts as black, for the bar detection. */
+  blackLevel: number;
+  sceneThreshold: number;
+  sceneRatio: number;
+  minSceneLen: number;
+  /** One set of values per frame instead of per scene. */
+  perFrame: boolean;
+  /** "hdr10plus": HDR10+ LLC slot convention; "plain": literal percentiles. */
+  percentiles: "hdr10plus" | "plain";
+  /** Keep the measured metadata next to the output file (<output name>.hdr10plus.json). */
+  saveJson: boolean;
+  [k: string]: unknown;
+}
+
 export type NodeData =
   | InputNodeData
   | FilterNodeData
   | EncoderParamsNodeData
   | EncoderNodeData
   | MuxerNodeData
-  | PreviewNodeData;
+  | PreviewNodeData
+  | Hdr10PlusNodeData;
 export type NodeKind = NodeData["kind"];
 
 /** Minimal graph shape: structurally compatible with React Flow nodes/edges. */

@@ -15,9 +15,10 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::Jobs;
 
-pub struct JobHandle {
-    child: Arc<Mutex<Child>>,
-    stdin: Option<ChildStdin>,
+/// A running job step: an ffmpeg process, or a Rust task (HDR10+ analysis, inject) that may run ffmpeg itself.
+pub enum JobHandle {
+    Process { child: Arc<Mutex<Child>>, stdin: Option<ChildStdin> },
+    Task(Arc<crate::hdr10plus::Task>),
 }
 
 /// Resolve the executable: explicit path from settings, else rely on PATH.
@@ -316,7 +317,7 @@ pub fn run_job(
     jobs.0
         .lock()
         .map_err(|_| "job table poisoned")?
-        .insert(job_id.clone(), JobHandle { child: child.clone(), stdin });
+        .insert(job_id.clone(), JobHandle::Process { child: child.clone(), stdin });
 
     // -progress emits blocks of key=value lines terminated by "progress=continue|end".
     {
@@ -374,7 +375,11 @@ pub fn cancel_job(jobs: State<'_, Jobs>, job_id: String) -> Result<(), String> {
     let (child, stdin) = {
         let mut map = jobs.0.lock().map_err(|_| "job table poisoned")?;
         match map.get_mut(&job_id) {
-            Some(h) => (h.child.clone(), h.stdin.take()),
+            Some(JobHandle::Process { child, stdin }) => (child.clone(), stdin.take()),
+            Some(JobHandle::Task(t)) => {
+                t.cancel();
+                return Ok(());
+            }
             None => return Ok(()),
         }
     };
