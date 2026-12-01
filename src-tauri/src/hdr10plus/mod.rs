@@ -370,12 +370,13 @@ pub async fn hdr10plus_inject(
     input: String,
     output: String,
     json_path: String,
+    max_lead_in: usize,
 ) -> Result<inject::InjectResult, String> {
     let reg = Registered::new(&app, &job_id)?;
     tauri::async_runtime::spawn_blocking(move || {
         let task = reg.task.clone();
         let mut last = Instant::now();
-        let res = inject::inject(&input, &output, &json_path, |done, total| {
+        let res = inject::inject(&input, &output, &json_path, max_lead_in, |done, total| {
             if last.elapsed() >= Duration::from_millis(250) || done == total {
                 last = Instant::now();
                 emit_progress(&app, &job_id, done as u64, Some(total as u64));
@@ -465,7 +466,7 @@ mod e2e {
         assert!(a.scenes >= 2, "{} scenes", a.scenes);
 
         ff(&["-i", &src, "-map", "0:v:0", "-c", "copy", "-f", "mp4", &v]);
-        let r = inject::inject(&v, &vi, &json, |_, _| true).unwrap();
+        let r = inject::inject(&v, &vi, &json, 0, |_, _| true).unwrap();
         assert_eq!(r.frames, a.frames);
         assert!(r.warning.is_none());
         ff(&["-i", &src, "-i", &vi, "-map", "1:v", "-map", "0:a", "-c", "copy", &out]);
@@ -482,7 +483,7 @@ mod e2e {
 
         // injecting again replaces the metadata instead of adding a second copy
         let vi2 = p("vi2.mp4");
-        inject::inject(&vi, &vi2, &json, |_, _| true).unwrap();
+        inject::inject(&vi, &vi2, &json, 0, |_, _| true).unwrap();
         assert_eq!(std::fs::metadata(&vi2).unwrap().len(), std::fs::metadata(&vi).unwrap().len());
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -492,6 +493,41 @@ mod e2e {
         if enabled() {
             round_trip("x265", &["-c:v", "libx265", "-x265-params", "log-level=error:bframes=4"]);
         }
+    }
+
+    /// A stream copy cut with -ss out of an open-GOP x265 file: the copy starts with leading
+    /// frames that can't be decoded, so it has more frames than were measured.
+    #[test]
+    fn trimmed_open_gop_copy() {
+        if !enabled() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("ffng-h10p-copy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |f: &str| dir.join(f).to_string_lossy().into_owned();
+        let (src, cut, json, v, vi) = (p("src.mkv"), p("cut.mkv"), p("m.json"), p("v.mp4"), p("vi.mp4"));
+        ff(&["-f", "lavfi", "-i", "testsrc2=s=320x180:r=24000/1001:d=8",
+            "-vf", "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc,format=yuv420p10le",
+            "-c:v", "libx265", "-x265-params", "log-level=error:keyint=48:min-keyint=48:scenecut=0:bframes=3", &src]);
+        ff(&["-ss", "2.7", "-t", "3", "-i", &src, "-map", "0:v", "-c", "copy", &cut]);
+        ff(&["-i", &cut, "-map", "0:0", "-c", "copy", "-f", "mp4", &v]);
+        let a = analyse_blocking(
+            &Task::default(),
+            "ffmpeg",
+            &s(&["-v", "error", "-nostdin", "-i", &v, "-pix_fmt", "yuv444p10le", "-fps_mode", "passthrough", "-strict", "-1", "-f", "yuv4mpegpipe", "pipe:1"]),
+            stats::SceneOptions::default(),
+            &json,
+            |_| {},
+        )
+        .unwrap();
+        // too few frames without the lead-in allowance
+        assert!(inject::inject(&v, &vi, &json, 0, |_, _| true).is_err());
+        let r = inject::inject(&v, &vi, &json, 32, |_, _| true).unwrap();
+        assert!(r.frames > a.frames, "{} frames, {} measured", r.frames, a.frames);
+        assert!(r.warning.is_some());
+        let sd = probe(&["-select_streams", "v", "-show_frames", "-show_entries", "frame_side_data=side_data_type", "-of", "csv=p=0", &vi]);
+        assert_eq!(sd.lines().filter(|l| l.contains("2094-40")).count(), a.frames, "decoded frames with HDR10+");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

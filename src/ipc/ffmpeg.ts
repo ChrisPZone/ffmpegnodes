@@ -171,7 +171,7 @@ export async function hdr10plusAnalyse(
 }
 
 /** Writes `output` = the video-only MP4 `input` with the metadata of `jsonPath` in every frame. */
-export async function hdr10plusInject(stepId: string, req: { input: string; output: string; jsonPath: string }, onProgress: (done: number, total?: number) => void): Promise<Hdr10PlusInjectResult> {
+export async function hdr10plusInject(stepId: string, req: { input: string; output: string; jsonPath: string; maxLeadIn: number }, onProgress: (done: number, total?: number) => void): Promise<Hdr10PlusInjectResult> {
   if (!isTauri()) return mockBackend.hdr10plusInject(stepId, onProgress);
   return withStepProgress(stepId, onProgress, () => invoke<Hdr10PlusInjectResult>("hdr10plus_inject", { jobId: stepId, ...req }));
 }

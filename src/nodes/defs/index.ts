@@ -156,6 +156,18 @@ export function getPads(node: GNode): NodePads {
 /** The frames pad of a Preview node. */
 export const PREVIEW_PAD = "in";
 
+/**
+ * The Input stream an HDR10+ node's packets are copied from, or undefined when they come from an
+ * encoder. A copy cuts at keyframes (-ss/-t), so its frames are measured from the copy itself.
+ */
+export function hdr10plusCopySource(g: { nodes: GNode[]; edges: GEdge[] }, nodeId: string): { inputId: string; streamIndex: number } | undefined {
+  const e = g.edges.find((x) => x.target === nodeId && x.targetHandle === HDR10PLUS_IN);
+  const src = e && g.nodes.find((x) => x.id === e.source);
+  if (src?.data.kind !== "input") return undefined;
+  const p = parseInputPad(e!.sourceHandle ?? "");
+  return p?.domain === "packets" ? { inputId: src.id, streamIndex: p.streamIndex } : undefined;
+}
+
 /** HDR10+ node pads: encoded video in and out, and the frames that are measured. */
 export const HDR10PLUS_IN = "in";
 export const HDR10PLUS_FRAMES = "frames";

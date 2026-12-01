@@ -6,12 +6,12 @@
 // copied into a video-only MP4 (`extractArgs`), Rust puts the metadata into its samples
 // (timestamps stay as they are), and `remuxArgs` writes the final file from the temp file
 // with those streams replaced.
-import type { GEdge, GNode, Graph, Hdr10PlusNodeData, MuxerNodeData } from "../model/types";
-import { HDR10PLUS_FRAMES, newEncoderData, newEncoderParamsData, newFilterData, newMuxerData, PARAMS_PAD } from "../nodes/defs";
+import type { GEdge, GNode, Graph, Hdr10PlusNodeData, InputNodeData, MuxerNodeData } from "../model/types";
+import { HDR10PLUS_FRAMES, hdr10plusCopySource, newEncoderData, newEncoderParamsData, newFilterData, newInputData, newMuxerData, PARAMS_PAD } from "../nodes/defs";
 import { negotiate } from "../validation/negotiate";
 import { isMp4Family, needsExplicitFormat, resolveFormat } from "../validation/compat";
 import { sinklessGraph } from "./preview";
-import { serialize, type SerializeResult } from "./index";
+import { parseTime, serialize, type SerializeResult } from "./index";
 
 export interface Crop {
   w: number;
@@ -53,25 +53,35 @@ interface MeasureOpts {
   pix: "yuv444p10le" | "yuv420p10le";
   /** Stop after this many frames. */
   frames?: number;
+  /** "passthrough" for a stream copy: every decoded frame, also ones with the same timestamp. */
+  fpsMode?: "vfr" | "passthrough";
 }
 
 /**
- * The frames on an HDR10+ node's "frames" pad as 10-bit y4m on stdout. Built like a Preview:
- * the graph without its sinks plus a y4m pipe Output, through the normal serializer, so input
- * options, filters and GPU→CPU transfers come out as in the real command.
+ * The frames an HDR10+ node measures, as 10-bit y4m on stdout: what its "frames" pad gets, or
+ * for a stream copy the decoded copied Input stream (used for the black-bar samples). Built like
+ * a Preview: the graph without its sinks plus a y4m pipe Output, through the normal serializer,
+ * so input options, filters and GPU→CPU transfers come out as in the real command.
  */
 function measureCommand(g: Graph, nodeId: string, o: MeasureOpts): MeasureCommand {
   const node = g.nodes.find((n) => n.id === nodeId);
   if (node?.data.kind !== "hdr10plus") return { args: [], error: "Not an HDR10+ node." };
+  const copy = hdr10plusCopySource(g, nodeId);
   const feed = g.edges.find((e) => e.target === nodeId && e.targetHandle === HDR10PLUS_FRAMES);
-  if (!feed) return { args: [], error: "Connect the frames to analyse (normally the encoder's input)." };
+  if (!copy && !feed) return { args: [], error: "Connect the frames to analyse (normally the encoder's input)." };
   const branch = sinklessGraph(g, o.offset ?? 0);
   if ("error" in branch) return { args: [], error: branch.error };
-  const nodes: GNode[] = [...branch.nodes];
-  const edges: GEdge[] = [...branch.edges];
+  const src = copy ? { node: copy.inputId, pad: `f${copy.streamIndex}` } : { node: feed!.source, pad: feed!.sourceHandle ?? "" };
+  return measureFrom(branch, src, o);
+}
+
+/** `g` (without sinks) plus [crop →] [scale →] a 10-bit y4m pipe Output on the pad `from`. */
+function measureFrom(g: Graph, from: { node: string; pad: string }, o: MeasureOpts): MeasureCommand {
+  const nodes: GNode[] = [...g.nodes];
+  const edges: GEdge[] = [...g.edges];
   const at = { x: 0, y: 0 };
 
-  let src = { node: feed.source, pad: feed.sourceHandle ?? "" };
+  let src = from;
   const fmt = negotiate({ nodes, edges }).padFormat(src.node, src.pad);
   const video = fmt?.media === "video" ? fmt : undefined;
   if (o.crop) {
@@ -110,8 +120,9 @@ function measureCommand(g: Graph, nodeId: string, o: MeasureOpts): MeasureComman
   if (err) return { args: [], error: err.message };
   const args = [...ser.args];
   if (args[args.length - 1] !== "pipe:1") return { args: [], error: "Could not build the analysis command." };
-  // 10-bit y4m is not an "official" y4m format
-  args.splice(args.length - 1, 0, ...(o.frames ? ["-frames:v", String(o.frames)] : []), "-strict", "-1");
+  // y4m would default to -fps_mode cfr, which duplicates frames whose timestamps are off its grid
+  // (e.g. after -ss); the mkv/mp4/mov/ts Outputs pass frames as vfr. 10-bit y4m is not "official".
+  args.splice(args.length - 1, 0, ...(o.frames ? ["-frames:v", String(o.frames)] : []), "-fps_mode", o.fpsMode ?? "vfr", "-strict", "-1");
   return { args: ["-v", "error", "-nostdin", "-hide_banner", ...args], durationSec: ser.durationSec, fps: video?.fps };
 }
 
@@ -119,6 +130,32 @@ function measureCommand(g: Graph, nodeId: string, o: MeasureOpts): MeasureComman
 export function analysisCommand(g: Graph, nodeId: string, crop?: Crop): MeasureCommand {
   const d = g.nodes.find((n) => n.id === nodeId)?.data as Hdr10PlusNodeData | undefined;
   return measureCommand(g, nodeId, { crop, width: d?.analysisWidth || 960, pix: "yuv444p10le" });
+}
+
+const COPY_SRC = "__hdr10plus.copy";
+
+/**
+ * The analysis of a stream copy: the copied stream itself (the video-only MP4 the job extracts
+ * from the temp file), decoded with its Input's decoder options but without -ss/-t. A copy starts
+ * at the keyframe before -ss, so it has more frames than the trimmed Input decodes to.
+ */
+export function copyAnalysisCommand(g: Graph, nodeId: string, extracted: string, crop?: Crop): MeasureCommand {
+  const d = g.nodes.find((n) => n.id === nodeId)?.data as Hdr10PlusNodeData | undefined;
+  const copy = hdr10plusCopySource(g, nodeId);
+  const input = copy && g.nodes.find((n) => n.id === copy.inputId);
+  if (!d || !copy || input?.data.kind !== "input") return { args: [], error: "The packets are not copied from an Input." };
+  const o = input.data.options;
+  const stream = input.data.probe?.streams.find((s) => s.index === copy.streamIndex);
+  const total = Number(input.data.probe?.format.duration);
+  const dur = o.t.trim() ? parseTime(o.t) : Number.isFinite(total) ? total - (parseTime(o.ss) ?? 0) : undefined;
+  const base = newInputData(extracted);
+  const data: InputNodeData = {
+    ...base,
+    probe: stream ? { streams: [{ ...stream, index: 0 }], format: dur !== undefined && dur > 0 ? { duration: String(dur) } : {} } : undefined,
+    options: { ...base.options, hwaccel: o.hwaccel, hwaccel_device: o.hwaccel_device, gpuFrames: o.gpuFrames, threads: o.threads },
+  };
+  const one: Graph = { nodes: [{ id: COPY_SRC, position: { x: 0, y: 0 }, data }], edges: [] };
+  return measureFrom(one, { node: COPY_SRC, pad: "f0" }, { crop, width: d.analysisWidth || 960, pix: "yuv444p10le", fpsMode: "passthrough" });
 }
 
 /** One full-size frame per sample time, spread over the video like the Letterbox filter does. */
@@ -161,6 +198,11 @@ export interface Hdr10PlusAnalysis {
   crop: "auto" | "none" | Crop;
   blackLevel: number;
   options: SceneOptions;
+  /**
+   * Stream copy: measure the copied stream, extracted from the temp file to `extracted` (by
+   * `extractArgs`), so only after the encode. Otherwise the analysis runs next to the encode.
+   */
+  fromCopy?: { extracted: string; extractArgs: string[] };
 }
 
 export interface Hdr10PlusStreamStep {
@@ -171,7 +213,15 @@ export interface Hdr10PlusStreamStep {
   extracted: string;
   injected: string;
   extractArgs: string[];
+  /**
+   * Leading frames that may get the first frame's metadata: a stream copy cut with -ss can start
+   * with frames that can't be decoded (open GOP), so they were not measured. 0 for encodes.
+   */
+  maxLeadIn: number;
 }
+
+/** See `Hdr10PlusStreamStep.maxLeadIn`; more than an open GOP's leading pictures. */
+export const MAX_COPY_LEAD_IN = 32;
 
 export interface Hdr10PlusOutputStep {
   muxerId: string;
@@ -207,14 +257,9 @@ export function hdr10plusPlan(g: Graph, ser: SerializeResult): Hdr10PlusPlan {
       if (!j.hdr10plus) return;
       const extracted = `${stem(o.tempPath!)}.v${i}.mp4`;
       const injected = `${stem(o.tempPath!)}.v${i}.hdr10plus.mp4`;
-      steps.push({
-        nodeId: j.hdr10plus,
-        streamIndex: i,
-        extracted,
-        injected,
-        // no chapters: the mp4 muxer would add them as a second (text) track; the remux takes them from the temp file
-        extractArgs: [...QUIET, "-i", o.tempPath!, "-map", `0:${i}`, "-map_chapters", "-1", "-c", "copy", "-f", "mp4", extracted],
-      });
+      // no chapters: the mp4 muxer would add them as a second (text) track; the remux takes them from the temp file
+      const extractArgs = [...QUIET, "-i", o.tempPath!, "-map", `0:${i}`, "-map_chapters", "-1", "-c", "copy", "-f", "mp4", extracted];
+      steps.push({ nodeId: j.hdr10plus, streamIndex: i, extracted, injected, extractArgs, maxLeadIn: j.source.kind === "copy" ? MAX_COPY_LEAD_IN : 0 });
       plan.tempFiles.push(extracted, injected);
 
       // one analysis per node, even when it feeds several streams
@@ -232,6 +277,7 @@ export function hdr10plusPlan(g: Graph, ser: SerializeResult): Hdr10PlusPlan {
           crop: d.crop === "auto" || d.crop === "none" ? d.crop : (parseCrop(d.crop) ?? "none"),
           blackLevel: d.blackLevel,
           options: { perFrame: d.perFrame, sceneThreshold: d.sceneThreshold, sceneRatio: d.sceneRatio, minSceneLen: d.minSceneLen, percentiles: d.percentiles },
+          ...(analyse && j.source.kind === "copy" ? { fromCopy: { extracted, extractArgs } } : {}),
         });
       }
     });

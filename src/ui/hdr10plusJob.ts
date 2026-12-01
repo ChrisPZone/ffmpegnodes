@@ -1,19 +1,20 @@
 // The steps of a job with HDR10+ streams around the normal encode (see serializer/hdr10plus.ts):
 //   per HDR10+ node: [black bars] → measure        ┐ in parallel
 //   encode (Outputs with HDR10+ go to temp files)  ┘
+//   (a stream copy is measured after the encode, from the copied stream: extract → measure)
 //   per such Output: extract → inject → final file
 // A failed or stopped step stops the others. Temp files are deleted at the end in any case.
 // IPC comes in as `StepIpc`, so the order of things can be tested without Tauri.
 import type { Graph } from "../model/types";
 import type { Hdr10PlusAnalyseResult, Hdr10PlusCropResult, Hdr10PlusInjectResult, JobHandlers } from "../ipc/ffmpeg";
-import { analysisCommand, cropCommands, type Crop, type Hdr10PlusPlan } from "../serializer/hdr10plus";
+import { analysisCommand, copyAnalysisCommand, cropCommands, type Crop, type Hdr10PlusPlan } from "../serializer/hdr10plus";
 import type { JobStep } from "../store/graph";
 
 export interface StepIpc {
   runJob(stepId: string, args: string[], h: JobHandlers): Promise<void>;
   crop(stepId: string, commands: string[][], blackLevel: number, onProgress: Progress): Promise<Hdr10PlusCropResult>;
   analyse(stepId: string, req: { args: string[]; total?: number; options: Record<string, unknown>; jsonOut: string }, onProgress: Progress): Promise<Hdr10PlusAnalyseResult>;
-  inject(stepId: string, req: { input: string; output: string; jsonPath: string }, onProgress: Progress): Promise<Hdr10PlusInjectResult>;
+  inject(stepId: string, req: { input: string; output: string; jsonPath: string; maxLeadIn: number }, onProgress: Progress): Promise<Hdr10PlusInjectResult>;
   cancel(stepId: string): Promise<void>;
   removeTempFiles(paths: string[]): Promise<void>;
 }
@@ -117,8 +118,17 @@ export async function runHdr10PlusJob(ctx: Hdr10PlusJobCtx): Promise<"success" |
   const progressOf = (key: string, from = 0, to = 1): Progress => (done, total) =>
     ctx.setStep(key, { progress: total ? from + ((to - from) * done) / total : undefined, detail: total ? undefined : `${done} frames` });
 
-  // ---- measure (per node) while encoding
-  const measure = async (a: Hdr10PlusPlan["analyses"][number]) => {
+  type Analysis = Hdr10PlusPlan["analyses"][number];
+  /** Extracted streams, so a stream copied out for its analysis is not copied out again. */
+  const extracted = new Set<string>();
+  const extract = async (path: string, args: string[], name: string) => {
+    if (extracted.has(path)) return;
+    await sub(name, (id) => ffmpeg(id, args));
+    extracted.add(path);
+  };
+
+  // ---- black bars (per node), from the Input, while encoding
+  const findCrop = async (a: Analysis): Promise<Crop | undefined> => {
     let crop: Crop | undefined = typeof a.crop === "object" ? a.crop : undefined;
     if (a.crop === "auto") {
       const key = `crop:${a.nodeId}`;
@@ -134,9 +144,15 @@ export async function runHdr10PlusJob(ctx: Hdr10PlusJobCtx): Promise<"success" |
       ctx.setStep(key, { detail: `${text} (${r.usable} of ${r.sampled} frames usable)` });
       ctx.log(`HDR10+: picture area ${text} of ${r.width}×${r.height}`);
     }
+    return crop;
+  };
+
+  // ---- measure (per node): encoded frames while encoding, a stream copy after it
+  const measure = async (a: Analysis, crop: Crop | undefined) => {
     const key = `analyse:${a.nodeId}`;
     const r = await step(key, async () => {
-      const c = analysisCommand(ctx.graph, a.nodeId, crop);
+      if (a.fromCopy) await extract(a.fromCopy.extracted, a.fromCopy.extractArgs, `extract:${a.nodeId}`);
+      const c = a.fromCopy ? copyAnalysisCommand(ctx.graph, a.nodeId, a.fromCopy.extracted, crop) : analysisCommand(ctx.graph, a.nodeId, crop);
       if (c.error) throw new Error(c.error);
       ctx.log(`$ ffmpeg ${c.args.join(" ")}`);
       const total = c.durationSec && c.fps ? Math.round(c.durationSec * c.fps) : undefined;
@@ -146,15 +162,28 @@ export async function runHdr10PlusJob(ctx: Hdr10PlusJobCtx): Promise<"success" |
     ctx.log(`HDR10+: measured ${r.frames} frames (${r.scenes} scenes) → ${a.jsonPath}`);
   };
 
+  const fail = (e: unknown) => abort(ctx.stopped() ? "cancelled" : "failed", e);
   ctx.setStep("encode", { state: "running" });
+  const encoded = ctx.encode().then(async (ok) => {
+    const stopped = ctx.stopped() || outcome;
+    ctx.setStep("encode", { state: stopped ? "cancelled" : ok ? "done" : "failed", ...(ok && !stopped ? { progress: 1 } : {}) });
+    if (ctx.stopped()) await abort("cancelled");
+    else if (!ok) await abort("failed", new Error("The encode failed; see the log."));
+  });
   await Promise.all([
-    ...plan.analyses.filter((a) => a.analyse).map((a) => measure(a).catch((e) => abort(ctx.stopped() ? "cancelled" : "failed", e))),
-    ctx.encode().then(async (ok) => {
-      const stopped = ctx.stopped() || outcome;
-      ctx.setStep("encode", { state: stopped ? "cancelled" : ok ? "done" : "failed", ...(ok && !stopped ? { progress: 1 } : {}) });
-      if (ctx.stopped()) await abort("cancelled");
-      else if (!ok) await abort("failed", new Error("The encode failed; see the log."));
-    }),
+    ...plan.analyses
+      .filter((a) => a.analyse)
+      .map(async (a) => {
+        const crop = await findCrop(a);
+        // a stream copy is measured once it has been written
+        if (a.fromCopy) {
+          await encoded;
+          if (outcome || ctx.stopped()) return;
+        }
+        await measure(a, crop);
+      })
+      .map((p) => p.catch(fail)),
+    encoded,
   ]);
   if (ctx.stopped() && !outcome) outcome = "cancelled";
 
@@ -169,11 +198,11 @@ export async function runHdr10PlusJob(ctx: Hdr10PlusJobCtx): Promise<"success" |
           for (const [i, s] of o.streams.entries()) {
             const from = (0.9 * i) / n;
             const to = (0.9 * (i + 1)) / n;
-            await sub(`extract:${o.muxerId}:${s.streamIndex}`, (id) => ffmpeg(id, s.extractArgs));
+            await extract(s.extracted, s.extractArgs, `extract:${o.muxerId}:${s.streamIndex}`);
             ctx.setStep(key, { progress: from + 0.2 * (to - from) });
             ctx.log(`HDR10+: injecting ${json.get(s.nodeId)} into ${s.extracted}`);
             const r = await sub(`inject:${o.muxerId}:${s.streamIndex}`, (id) =>
-              ipc.inject(id, { input: s.extracted, output: s.injected, jsonPath: json.get(s.nodeId)! }, progressOf(key, from + 0.2 * (to - from), to)),
+              ipc.inject(id, { input: s.extracted, output: s.injected, jsonPath: json.get(s.nodeId)!, maxLeadIn: s.maxLeadIn }, progressOf(key, from + 0.2 * (to - from), to)),
             );
             ctx.log(`HDR10+: ${r.frames} frames got metadata`);
             if (r.warning) ctx.log(`HDR10+: ${r.warning}`);

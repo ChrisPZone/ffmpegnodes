@@ -6,7 +6,7 @@ import { insertHdr10Plus, canAddHdr10Plus } from "../store/addHdr10Plus";
 import { duplicateNodes } from "../store/duplicate";
 import { validate } from "../validation/diagnostics";
 import { negotiate } from "../validation/negotiate";
-import { analysisCommand, cropCommands, hdr10plusPlan, parseCrop } from "./hdr10plus";
+import { analysisCommand, copyAnalysisCommand, cropCommands, hdr10plusPlan, parseCrop } from "./hdr10plus";
 import { hdr10plusTempPath, serialize } from "./index";
 
 const PROBE: ProbeResult = {
@@ -38,9 +38,9 @@ class G {
 }
 
 /** Input → [scale] → x265 → HDR10+ → Output (with audio and subtitles copied). */
-function film(opts: { codec?: string; hwaccel?: string; path?: string; hdr?: Partial<Hdr10PlusNodeData>; scale?: boolean } = {}) {
+function film(opts: { codec?: string; hwaccel?: string; path?: string; hdr?: Partial<Hdr10PlusNodeData>; scale?: boolean; copy?: boolean; input?: Partial<InputOptions> } = {}) {
   const g = new G();
-  const inp = g.input(opts.hwaccel ? { hwaccel: opts.hwaccel } : {});
+  const inp = g.input({ ...(opts.hwaccel ? { hwaccel: opts.hwaccel } : {}), ...opts.input });
   let src = { id: inp, pad: "f0" };
   if (opts.scale) {
     const sc = g.add({ ...newFilterData("scale"), params: { w: "1920", h: "-2", flags: "" } });
@@ -50,7 +50,8 @@ function film(opts: { codec?: string; hwaccel?: string; path?: string; hdr?: Par
   const enc = g.add(encoder("video", opts.codec ?? "libx265"));
   g.link(src.id, src.pad, enc, "in");
   const hdr = g.add({ ...newHdr10PlusData(), ...opts.hdr }, "hdr");
-  g.link(enc, "out", hdr, "in");
+  if (opts.copy) g.link(inp, "p0", hdr, "in");
+  else g.link(enc, "out", hdr, "in");
   g.link(src.id, src.pad, hdr, "frames");
   const mux = newMuxerData(opts.path ?? "C:/v/out.mkv");
   mux.slots = [0, 1, 2, 3].map((i) => ({ id: `s${i}`, language: "", title: "", disposition: "", tag: "" }));
@@ -111,7 +112,7 @@ describe("analysisCommand", () => {
       "-i", "in.mkv",
       "-filter_complex", "[0:v]scale=960:-2:flags=area[v]",
       "-map", "[v]", "-c:v:0", "wrapped_avframe", "-pix_fmt:v:0", "yuv444p10le",
-      "-f", "yuv4mpegpipe", "-strict", "-1", "pipe:1",
+      "-f", "yuv4mpegpipe", "-fps_mode", "vfr", "-strict", "-1", "pipe:1",
     ]);
     expect(c.durationSec).toBe(600);
     expect(c.fps).toBeCloseTo(23.976);
@@ -145,6 +146,52 @@ describe("analysisCommand", () => {
   });
 });
 
+describe("stream copy", () => {
+  const copied = () => film({ copy: true, hwaccel: "cuda", input: { ss: "30", t: "30" } });
+
+  it("measures the copied stream after the encode, with the Input's decoder but no trim", () => {
+    const { g, hdr } = copied();
+    const ser = serialize(g.graph);
+    const plan = hdr10plusPlan(g.graph, ser);
+    const s = plan.outputs[0].streams[0];
+    expect(plan.analyses[0].fromCopy).toEqual({ extracted: s.extracted, extractArgs: s.extractArgs });
+    const c = copyAnalysisCommand(g.graph, hdr, s.extracted);
+    expect(c.error).toBeUndefined();
+    expect(c.args).toEqual([
+      "-v", "error", "-nostdin", "-hide_banner",
+      "-hwaccel", "cuda", "-i", s.extracted,
+      "-filter_complex", "[0:v]scale=960:-2:flags=area[v]",
+      "-map", "[v]", "-c:v:0", "wrapped_avframe", "-pix_fmt:v:0", "yuv444p10le",
+      "-f", "yuv4mpegpipe", "-fps_mode", "passthrough", "-strict", "-1", "pipe:1",
+    ]);
+    expect(c.durationSec).toBe(30);
+    // a few undecodable leading frames of the copy may borrow the first frame's metadata
+    expect(s.maxLeadIn).toBeGreaterThan(0);
+  });
+
+  it("finds the bars on the copied Input stream", () => {
+    const { g, hdr } = copied();
+    const r = cropCommands(g.graph, hdr);
+    expect(r.error).toBeUndefined();
+    expect(r.commands[0]).toContain("-ss");
+  });
+
+  it("does not need the frames pad", () => {
+    const { g, hdr } = copied();
+    const frames = (gr: Graph) => validate(gr, serialize(gr), negotiate(gr)).filter((d) => d.nodeId === hdr);
+    expect(frames(g.graph).map((d) => d.severity)).toEqual(["info"]);
+    g.edges = g.edges.filter((e) => e.targetHandle !== "frames");
+    expect(frames(g.graph)).toEqual([]);
+  });
+
+  it("measures encoded frames next to the encode", () => {
+    const { g } = film();
+    const plan = hdr10plusPlan(g.graph, serialize(g.graph));
+    expect(plan.analyses[0].fromCopy).toBeUndefined();
+    expect(plan.outputs[0].streams[0].maxLeadIn).toBe(0);
+  });
+});
+
 describe("cropCommands", () => {
   it("grabs one frame per sample, spread over 10–90 % of the video", () => {
     const { g, hdr } = film({ hdr: { cropSamples: 4 } });
@@ -154,7 +201,7 @@ describe("cropCommands", () => {
     const ss = r.commands.map((a) => a[a.indexOf("-ss") + 1]);
     expect(ss).toEqual(["120", "240", "360", "480"]);
     expect(r.commands[0]).toContain("yuv420p10le");
-    expect(r.commands[0].slice(-7)).toEqual(["-f", "yuv4mpegpipe", "-frames:v", "1", "-strict", "-1", "pipe:1"]);
+    expect(r.commands[0].slice(-9)).toEqual(["-f", "yuv4mpegpipe", "-frames:v", "1", "-fps_mode", "vfr", "-strict", "-1", "pipe:1"]);
     // no scaling: the bars are measured at full size
     expect(r.commands[0].join(" ")).not.toContain("scale");
   });

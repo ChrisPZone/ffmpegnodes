@@ -13,7 +13,7 @@ import { newHdr10PlusData, newInputData, newMuxerData } from "../nodes/defs";
 import { encoder, pushNode } from "../test/fixtures";
 import { negotiate } from "../validation/negotiate";
 import { validate } from "../validation/diagnostics";
-import { analysisCommand, cropCommands, hdr10plusPlan } from "./hdr10plus";
+import { analysisCommand, copyAnalysisCommand, cropCommands, hdr10plusPlan } from "./hdr10plus";
 import { serialize } from "./index";
 
 const ENABLED = !!process.env.FFMPEG_E2E;
@@ -24,6 +24,8 @@ function run(cmd: string, args: string[]) {
   return r.stdout;
 }
 const probe = (path: string) => JSON.parse(run("ffprobe", ["-v", "error", "-show_streams", "-show_format", "-of", "json", path]).toString()) as ProbeResult;
+const countPackets = (path: string) =>
+  Number(run("ffprobe", ["-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", path]).toString().trim());
 const packets = (path: string) => run("ffprobe", ["-v", "error", "-select_streams", "v", "-show_entries", "packet=pts_time,dts_time", "-of", "csv=p=0", path]).toString();
 
 /** y4m header and frame count of a stdout buffer. */
@@ -127,4 +129,70 @@ describe.skipIf(!ENABLED)("HDR10+ job commands with real ffmpeg", () => {
       expect(chapters).toHaveLength(2);
     });
   }
+});
+
+// A trimmed Input (-ss/-t) on a 23.976 fps mkv (1 ms timestamps) with 2 s GOPs, like a film.
+describe.skipIf(!ENABLED)("HDR10+ on a trimmed Input with real ffmpeg", () => {
+  let dir = "";
+  let src = "";
+
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "ffmpegnodes-hdr-trim-"));
+    src = join(dir, "src.mkv");
+    run("ffmpeg", [
+      "-v", "error", "-y",
+      "-f", "lavfi", "-i", "testsrc2=s=320x180:r=24000/1001:d=8",
+      "-vf", "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc,format=yuv420p10le",
+      "-c:v", "libx265", "-x265-params", "log-level=error:keyint=48:min-keyint=48:scenecut=0:bframes=3", src,
+    ]);
+  });
+  afterAll(() => {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+
+  function trimmed(out: string, copy: boolean): Graph {
+    const nodes: GNode[] = [];
+    const edges: GEdge[] = [];
+    const add = (id: string, d: NodeData) => pushNode(nodes, edges, id, d);
+    const link = (s: string, sh: string, t: string, th: string) => edges.push({ id: `${s}>${t}.${th}`, source: s, sourceHandle: sh, target: t, targetHandle: th });
+    add("in", { ...newInputData(src), probe: probe(src), options: { ...newInputData("").options, ss: "2.7", t: "3" } });
+    if (!copy) add("enc", { ...encoder("video", "libx265"), params: { ...encoder("video", "libx265").params, preset: "ultrafast", params: "log-level=error" } });
+    add("hdr", { ...newHdr10PlusData(), crop: "none" });
+    add("mux", newMuxerData(out));
+    if (!copy) link("in", "f0", "enc", "in");
+    link(copy ? "in" : "enc", copy ? "p0" : "out", "hdr", "in");
+    link("in", "f0", "hdr", "frames");
+    link("hdr", "out", "mux", "s0");
+    return { nodes, edges };
+  }
+
+  it("measures exactly the encoded frames", () => {
+    const g = trimmed(join(dir, "enc.mkv"), false);
+    const ser = serialize(g);
+    run("ffmpeg", ["-v", "error", "-y", ...ser.args]);
+    const frames = y4m(run("ffmpeg", analysisCommand(g, "hdr").args)).frames;
+    expect(frames).toBe(countPackets(ser.outputs[0].tempPath!));
+  });
+
+  it("measures a stream copy from the copied stream, which starts at the keyframe before -ss", () => {
+    const g = trimmed(join(dir, "copy.mkv"), true);
+    const ser = serialize(g);
+    expect(validate(g, ser, negotiate(g)).filter((d) => d.severity === "error")).toEqual([]);
+    run("ffmpeg", ["-v", "error", "-y", ...ser.args]);
+    const plan = hdr10plusPlan(g, ser);
+    const a = plan.analyses[0];
+    expect(a.fromCopy).toBeDefined();
+    run("ffmpeg", a.fromCopy!.extractArgs);
+    const copied = countPackets(a.fromCopy!.extracted);
+    // more than the 3 s of the trimmed Input: the copy starts at the keyframe at 2 s
+    expect(copied).toBeGreaterThan(Math.round(3 * 24000 / 1001));
+    const c = copyAnalysisCommand(g, "hdr", a.fromCopy!.extracted);
+    expect(c.error).toBeUndefined();
+    // x265 makes open GOPs: the copy starts with a few leading frames that can't be decoded;
+    // the inject gives them the first frame's metadata (Rust: `FFMPEG_E2E=1 cargo test e2e`)
+    const measured = y4m(run("ffmpeg", c.args)).frames;
+    expect(measured).toBeGreaterThan(Math.round(3 * 24000 / 1001));
+    expect(copied - measured).toBeGreaterThanOrEqual(0);
+    expect(copied - measured).toBeLessThanOrEqual(plan.outputs[0].streams[0].maxLeadIn);
+  });
 });

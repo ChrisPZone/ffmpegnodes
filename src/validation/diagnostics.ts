@@ -7,7 +7,7 @@ import { resolveEncoders } from "../model/encoders";
 import { inactiveNodes } from "../model/active";
 import { letterboxDiagnostics, LETTERBOX_ID } from "../model/letterbox";
 import { isSequencePattern, toFramePattern } from "../model/sequence";
-import { encoderDefaults, getPads, HDR10PLUS_FRAMES, HDR10PLUS_IN, nodeTitle } from "../nodes/defs";
+import { encoderDefaults, getPads, HDR10PLUS_FRAMES, HDR10PLUS_IN, hdr10plusCopySource, nodeTitle } from "../nodes/defs";
 import { parseCrop } from "../serializer/hdr10plus";
 import { filterDefOf } from "../nodes/defs/generic";
 import { DEEP_IMAGE_PIX_FMT, EIGHT_BIT_IMAGE_FMTS, getEncoderSchema, isParamVisible, withDefaults } from "../nodes/defs/encoders";
@@ -233,7 +233,10 @@ function checkHdr10Plus(g: Graph, n: GNode<Hdr10PlusNodeData>, out: Diagnostic[]
     if (!d.jsonPath.trim()) out.push({ severity: "error", nodeId: n.id, message: "Pick an HDR10+ JSON file." });
   } else {
     const frames = inEdge(HDR10PLUS_FRAMES);
-    if (!frames) {
+    if (hdr10plusCopySource(g, n.id)) {
+      // a copy cuts at keyframes, so its own frames are measured (after the encode)
+      if (frames) out.push({ severity: "info", nodeId: n.id, message: "Stream copy: the copied video is measured; the frames input is not used." });
+    } else if (!frames) {
       out.push({ severity: "error", nodeId: n.id, message: "Connect the frames to analyse (normally the encoder's input)." });
     } else if (packets && g.nodes.find((x) => x.id === packets.source)?.data.kind === "encoder") {
       const enc = g.edges.find((e) => e.target === packets.source && e.targetHandle === "in");

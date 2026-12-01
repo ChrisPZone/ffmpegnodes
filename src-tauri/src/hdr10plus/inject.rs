@@ -205,17 +205,27 @@ pub struct InjectResult {
 }
 
 /// Writes `output` = `input` (a single-track MP4) with HDR10+ from `json_path` in every frame.
-pub fn inject(input: &str, output: &str, json_path: &str, progress: impl FnMut(usize, usize) -> bool) -> Res<InjectResult> {
+///
+/// `max_lead_in`: a stream copy cut with -ss can start with a few frames that can't be decoded
+/// (leading pictures of an open GOP), so they were not measured. Up to this many missing frames
+/// are taken to be those first frames (in presentation order) and get the first frame's metadata.
+pub fn inject(input: &str, output: &str, json_path: &str, max_lead_in: usize, progress: impl FnMut(usize, usize) -> bool) -> Res<InjectResult> {
     let m = mp4::open(input)?;
     let codec = codec_of(&m.table.stsd)?;
     let meta = payloads(json_path, codec)?;
     let frames = m.table.sizes.len();
-    if meta.len() < frames {
-        return Err(format!("The HDR10+ metadata has {} frames, the video has {frames}.", meta.len()));
+    let lead = frames.saturating_sub(meta.len());
+    if meta.is_empty() || lead > max_lead_in {
+        return Err(format!("The HDR10+ metadata has {} frames, the video has {frames}. The measured frames must be exactly the encoded ones.", meta.len()));
     }
-    let warning = (meta.len() > frames)
-        .then(|| format!("The HDR10+ metadata has {} frames, the video only {frames}; the rest is unused.", meta.len()));
-    let rank = mp4::display_order(&m.table.pts);
+    let warning = if meta.len() > frames {
+        Some(format!("The HDR10+ metadata has {} frames, the video only {frames}; the rest is unused.", meta.len()))
+    } else if lead > 0 {
+        Some(format!("The first {lead} frames of the copy can't be decoded on their own; they got the metadata of the first measured frame."))
+    } else {
+        None
+    };
+    let rank: Vec<usize> = mp4::display_order(&m.table.pts).into_iter().map(|r| r.saturating_sub(lead)).collect();
     mp4::rewrite(
         m,
         output,

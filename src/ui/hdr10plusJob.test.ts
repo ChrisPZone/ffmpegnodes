@@ -15,7 +15,7 @@ const PROBE: ProbeResult = {
   ],
 };
 
-function graph(crop = "auto"): Graph {
+function graph(crop = "auto", copy = false): Graph {
   const nodes: GNode[] = [];
   const edges: GEdge[] = [];
   const add = (id: string, d: NodeData) => pushNode(nodes, edges, id, d);
@@ -25,7 +25,7 @@ function graph(crop = "auto"): Graph {
   add("hdr", { ...newHdr10PlusData(), crop });
   add("mux", newMuxerData("out.mkv"));
   link("in", "f0", "enc", "in");
-  link("enc", "out", "hdr", "in");
+  link(copy ? "in" : "enc", copy ? "p0" : "out", "hdr", "in");
   link("in", "f0", "hdr", "frames");
   link("hdr", "out", "mux", "s0");
   return { nodes, edges };
@@ -106,6 +106,19 @@ describe("runHdr10PlusJob", () => {
       ["write:mux", "done"],
     ]);
     expect(r.steps()[0].detail).toBe("1920×800 at 0,140 (20 of 24 frames usable)");
+  });
+
+  it("measures a stream copy after the encode, from the copied stream, extracting it once", async () => {
+    const f = fakeIpc();
+    const r = run(graph("auto", true), f.ipc, async () => {
+      await new Promise((res) => setTimeout(res, 5));
+      f.calls.push("encoded");
+      return true;
+    });
+    expect(await r.p).toBe("success");
+    // the bars come from the Input while encoding; the copy is measured once it exists
+    expect(f.calls).toEqual(["crop:hdr", "encoded", "ffmpeg extract", "analyse:hdr cropped", "inject", "ffmpeg remux", "rm 4"]);
+    expect(r.steps().every((s) => s.state === "done")).toBe(true);
   });
 
   it("skips the bar detection when the crop is set", async () => {

@@ -6,13 +6,13 @@ import { thumbSize } from "../../ui/imageView";
 import { openPreview, renderPreview, usePreviews } from "../../ui/previews";
 import { useGraph, type AppNode } from "../../store/graph";
 import { resolveFormat } from "../../validation/compat";
-import { findPad, getPads, groupInputPads, nodeMedia, nodeTitle, slotSource, type InputPadGroupId } from "../defs";
+import { findPad, getPads, groupInputPads, HDR10PLUS_FRAMES, hdr10plusCopySource, nodeMedia, nodeTitle, slotSource, type InputPadGroupId } from "../defs";
 import { getEncoderSchema, withDefaults } from "../defs/encoders";
 import { defaultParams } from "../defs/filters";
 import { filterDefOf } from "../defs/generic";
 import { letterboxSource, LETTERBOX_ID } from "../../model/letterbox";
 import { Toggle } from "../../inspector/widgets";
-import type { GNode } from "../../model/types";
+import type { GEdge, GNode } from "../../model/types";
 import { NodeShell, PadGroup, PadRow } from "./NodeShell";
 
 const basename = (p: string) => p.split(/[\\/]/).pop() ?? p;
@@ -269,10 +269,13 @@ function PreviewNode({ id, data, selected }: NodeProps<AppNode>) {
 
 function Hdr10PlusNode({ id, data, selected }: NodeProps<AppNode>) {
   const d = data as Hdr10PlusNodeData;
+  // a stream copy is measured from the copy itself
+  const copied = useGraph((s) => !!hdr10plusCopySource(s as { nodes: GNode[]; edges: GEdge[] }, id));
   const pads = getPads({ id, position: { x: 0, y: 0 }, data: d });
+  const inputs = copied ? pads.inputs.map((p) => (p.id === HDR10PLUS_FRAMES ? { ...p, label: "frames (unused)" } : p)) : pads.inputs;
   const crop = d.crop === "auto" ? "auto crop" : d.crop === "none" ? "no crop" : `crop ${d.crop}`;
   return (
-    <NodeShell id={id} title="HDR10+" media="video" selected={selected} inputs={pads.inputs} outputs={pads.outputs}>
+    <NodeShell id={id} title="HDR10+" media="video" selected={selected} inputs={inputs} outputs={pads.outputs}>
       <div className="face">
         {d.source === "json" ? (
           <div className="face-row" title={d.jsonPath}>
