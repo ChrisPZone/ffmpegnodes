@@ -11,6 +11,7 @@ import { filterDefOf } from "../nodes/defs/generic";
 import type { GNode, Graph, InputNodeData, ResolvedEncoderData } from "./types";
 import { resolveEncoders } from "./encoders";
 import { activeGraph } from "./active";
+import { selectorPick } from "./selectors";
 
 export const isGpuEncoder = (codec: string) => /_nvenc$/.test(codec);
 
@@ -159,5 +160,6 @@ export function upstreamInput(g: Graph, nodeId: string, depth = 0): GNode<InputN
   const src = g.nodes.find((x) => x.id === e.source);
   if (!src) return undefined;
   if (src.data.kind === "input") return src as GNode<InputNodeData>;
+  if (src.data.kind === "selector") return selectorPick(g, src.id).input;
   return upstreamInput(g, src.id, depth + 1);
 }

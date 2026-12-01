@@ -16,7 +16,8 @@ const ids = (ps: { id: string }[]) => ps.map((p) => p.id);
 describe("groupInputPads", () => {
   it("shows only video/audio frames by default", () => {
     const { main, groups } = groupInputPads(pads, new Set());
-    expect(ids(main)).toEqual(["f0", "f1", "f2"]);
+    // the selectors' "streams" pad is always on top
+    expect(ids(main)).toEqual(["streams", "f0", "f1", "f2"]);
     expect(groups.map((g) => [g.id, ids(g.pads)])).toEqual([
       ["packets", ["p0", "p1", "p2"]],
       ["subtitles", ["f3", "p3", "f4", "p4"]],
@@ -26,7 +27,7 @@ describe("groupInputPads", () => {
 
   it("promotes connected pads out of their group, in stream order", () => {
     const { main, groups } = groupInputPads(pads, new Set(["p4", "p1", "f3"]));
-    expect(ids(main)).toEqual(["f0", "f1", "f2", "p1", "f3", "p4"]);
+    expect(ids(main)).toEqual(["streams", "f0", "f1", "f2", "p1", "f3", "p4"]);
     expect(ids(groups.find((g) => g.id === "packets")!.pads)).toEqual(["p0", "p2"]);
     expect(ids(groups.find((g) => g.id === "subtitles")!.pads)).toEqual(["p3", "f4"]);
   });
@@ -46,12 +47,17 @@ describe("groupInputPads", () => {
         },
       },
     }).outputs;
-    const [f0, p0, p1] = out;
+    const [streams, f0, p0, p1] = out;
+    expect(streams.type.domain).toBe("streams");
     expect(p0).toMatchObject({ label: "audio a:0 [ger]", icon: "packets" });
     expect(f0.icon).toBeUndefined();
     expect(p0.hint).toBe(f0.hint);
     expect(p0.hint).toContain("ac3");
     expect(p1).toMatchObject({ label: "attachment t:0", icon: "packets", hint: "copy" });
+  });
+
+  it("offers the streams pad before a probe", () => {
+    expect(ids(getPads({ id: "in", position: { x: 0, y: 0 }, data: newInputData("") }).outputs)).toEqual(["streams"]);
   });
 
   it("drops a group once all its pads are connected", () => {

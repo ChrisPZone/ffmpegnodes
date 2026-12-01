@@ -3,7 +3,7 @@ import { create } from "zustand";
 import * as ipc from "../ipc/ffmpeg";
 import type { Settings } from "../ipc/ffmpeg";
 import { PROJECT_VERSION, type Capabilities, type FilterNodeData, type GNode, type GpuInfo, type Graph, type InputNodeData, type NodeData, type ProjectFile, type QuickFix } from "../model/types";
-import { findPad, newEncoderParamsData, newInputData, normalizeMuxerSlots, PARAMS_PAD } from "../nodes/defs";
+import { findPad, newEncoderParamsData, newInputData, newSelectorData, normalizeMuxerSlots, PARAMS_PAD } from "../nodes/defs";
 import { parseFilterHelp, type FilterHelp } from "../nodes/defs/generic";
 import { letterboxOptions, letterboxSource } from "../model/letterbox";
 import { detectSequence, inputDemuxArgs, isImageFile, isSequencePattern, sequenceFromPattern, splitPath, type SequenceInfo } from "../model/sequence";
@@ -11,6 +11,7 @@ import { checkConnection } from "../validation/connections";
 import { duplicateNodes } from "./duplicate";
 import { previewsFor } from "./addPreview";
 import { insertHdr10Plus } from "./addHdr10Plus";
+import { insertSelectors } from "./addSelectors";
 import { readStored, storageKey } from "./storage";
 import type { OutStreamInfo, ProgressInfo } from "../ui/jobInfo";
 import type { JobDevices } from "../model/devices";
@@ -89,6 +90,8 @@ interface State {
   addPreviews: (ids?: string[]) => string[];
   /** An HDR10+ node between a video encoder and its Outputs; returns its id. */
   addHdr10Plus: (encoderId: string) => string | undefined;
+  /** Routes every stream wired from an Input through a Stream Selector (see store/addSelectors). */
+  addSelectors: (inputId: string) => void;
   /** Deletes nodes and their wires. */
   removeNodes: (ids: string[]) => void;
   updateData: (id: string, patch: Partial<NodeData> | ((d: NodeData) => NodeData)) => void;
@@ -265,6 +268,14 @@ export const useGraph = create<State>((set, get) => ({
     const next = r.nodes.map((n) => (n.id === r.id ? { ...n, type: "ff-hdr10plus", selected: true } : (n as AppNode).selected ? { ...n, selected: false } : n)) as AppNode[];
     set({ ...reconcile(next, r.edges as Edge[]), selectedId: r.id });
     return r.id;
+  },
+
+  addSelectors: (inputId) => {
+    const { nodes, edges } = get();
+    const r = insertSelectors(nodes as GNode[], edges, inputId, newId);
+    if (!r.ids.length) return;
+    const next = r.nodes.map((n) => (r.ids.includes(n.id) ? { ...n, type: "ff-selector", selected: false } : n)) as AppNode[];
+    set(reconcile(next, r.edges as Edge[]));
   },
 
   removeNodes: (ids) => {
@@ -452,6 +463,7 @@ export function parseProject(text: string): ProjectFile {
   const defaults = newInputData("").options;
   for (const n of p.nodes) {
     if (n.data?.kind === "input") n.data = { ...n.data, options: { ...defaults, ...n.data.options } };
+    if (n.data?.kind === "selector") n.data = { ...newSelectorData(n.data.media), ...n.data };
   }
   return p;
 }

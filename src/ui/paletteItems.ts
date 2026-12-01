@@ -1,6 +1,6 @@
 // Everything the palette and the quick-add popup can create, plus search and pad matching.
 import type { Capabilities, EncoderMedia, NodeData, PadType } from "../model/types";
-import { getPads, newEncoderData, newEncoderParamsData, newFilterData, newHdr10PlusData, newInputData, newMuxerData, newPreviewData, padsCompatible } from "../nodes/defs";
+import { getPads, newEncoderData, newEncoderParamsData, newFilterData, newHdr10PlusData, newInputData, newMuxerData, newPreviewData, newSelectorData, padsCompatible } from "../nodes/defs";
 import { FILTERS, type FilterCategory } from "../nodes/defs/filters";
 import { ioMedia, newGenericFilterData, offerGeneric, parseIo } from "../nodes/defs/generic";
 
@@ -13,7 +13,8 @@ export type PaletteSpec =
   | { kind: "encparams"; media: EncoderMedia }
   | { kind: "muxer" }
   | { kind: "preview" }
-  | { kind: "hdr10plus" };
+  | { kind: "hdr10plus" }
+  | { kind: "selector"; media: EncoderMedia };
 
 export function createFromSpec(spec: PaletteSpec): NodeData {
   switch (spec.kind) {
@@ -33,6 +34,8 @@ export function createFromSpec(spec: PaletteSpec): NodeData {
       return newPreviewData();
     case "hdr10plus":
       return newHdr10PlusData();
+    case "selector":
+      return newSelectorData(spec.media);
   }
 }
 
@@ -77,30 +80,42 @@ const filterItems = (media: "video" | "audio"): PaletteItem[] =>
     spec: { kind: "filter", defId: f.id },
   }));
 
-export const PALETTE_ITEMS: PaletteItem[] = [
-  { key: "input", label: "Input file", hint: "demux + decode", section: "input", keywords: ["source", "open", "file", "demux", "decode"], description: "A media file to read.", spec: { kind: "input" } },
-  ...filterItems("video"),
-  ...filterItems("audio"),
-  ...(["video", "audio", "subtitle"] as const).map<PaletteItem>((m) => ({
-    key: `encoder:${m}`,
-    label: `${m[0].toUpperCase()}${m.slice(1)} encoder`,
-    media: m,
-    section: "input",
-    keywords: ["encode", "codec", "compress", m, ...(m === "video" ? ["x264", "x265", "h264", "hevc", "av1", "nvenc"] : m === "audio" ? ["aac", "opus", "mp3", "flac"] : ["srt", "mov_text"])],
-    description: `Encode ${m} frames into packets, with the settings of the ${m} encoder parameters wired to its top pad. Comes with its own parameters node.`,
-    spec: { kind: "encoder", media: m },
-  })),
-  ...(["video", "audio", "subtitle"] as const).map<PaletteItem>((m) => ({
-    key: `encparams:${m}`,
-    label: `${m[0].toUpperCase()}${m.slice(1)} encoder parameters`,
-    hint: "settings",
-    media: m,
-    section: "input",
-    keywords: ["parameters", "params", "settings", "preset", "shared", "codec", m],
-    description: `Codec and options for ${m} encoders. Wire its output into any number of ${m} encoders to give them the same settings.`,
-    spec: { kind: "encparams", media: m },
-  })),
-  { key: "muxer", label: "Output file", hint: "mux", section: "input", keywords: ["mux", "save", "container", "mp4", "mkv", "export"], description: "The file to write.", spec: { kind: "muxer" } },
+type IoMedia = "video" | "audio" | "subtitle";
+const title = (m: IoMedia) => `${m[0].toUpperCase()}${m.slice(1)}`;
+
+const selectorItem = (m: IoMedia): PaletteItem => ({
+  key: `selector:${m}`,
+  label: `${title(m)} selector`,
+  hint: "pick by rule",
+  media: m,
+  section: "input",
+  keywords: ["select", "selector", "pick", "stream", "language", "best", "template", "rule", m, ...(m === "audio" ? ["5.1", "channels", "surround"] : m === "subtitle" ? ["forced", "sdh"] : [])],
+  description: `Picks one ${m} stream of an Input by rules (language, ${m === "audio" ? "channels, codec" : m === "video" ? "resolution" : "forced/SDH"}), so the graph keeps working with another file. Wire the Input's streams pad into it.`,
+  spec: { kind: "selector", media: m },
+});
+
+const encoderItem = (m: IoMedia): PaletteItem => ({
+  key: `encoder:${m}`,
+  label: `${title(m)} encoder`,
+  media: m,
+  section: "input",
+  keywords: ["encode", "codec", "compress", m, ...(m === "video" ? ["x264", "x265", "h264", "hevc", "av1", "nvenc"] : m === "audio" ? ["aac", "opus", "mp3", "flac"] : ["srt", "mov_text"])],
+  description: `Encode ${m} frames into packets, with the settings of the ${m} encoder parameters wired to its top pad. Comes with its own parameters node.`,
+  spec: { kind: "encoder", media: m },
+});
+
+const paramsItem = (m: IoMedia): PaletteItem => ({
+  key: `encparams:${m}`,
+  label: `${title(m)} encoder parameters`,
+  hint: "settings",
+  media: m,
+  section: "input",
+  keywords: ["parameters", "params", "settings", "preset", "shared", "codec", m],
+  description: `Codec and options for ${m} encoders. Wire its output into any number of ${m} encoders to give them the same settings.`,
+  spec: { kind: "encparams", media: m },
+});
+
+const VIDEO_EXTRAS: PaletteItem[] = [
   { key: "preview", label: "Preview", hint: "one frame", media: "video", section: "input", keywords: ["preview", "viewer", "debug", "frame", "thumbnail", "image", "look"], description: "Shows one frame of the video at the wire it is connected to. Not part of the command.", spec: { kind: "preview" } },
   {
     key: "hdr10plus",
@@ -112,6 +127,15 @@ export const PALETTE_ITEMS: PaletteItem[] = [
     description: "Measures the video and adds HDR10+ metadata to an HEVC or AV1 stream. Wire it between the encoder and the Output; right-click a video encoder → Add HDR10+ does that for you.",
     spec: { kind: "hdr10plus" },
   },
+];
+
+/** Input / Output lists the Input file, then the video, audio and subtitle nodes, then the Output file. */
+export const PALETTE_ITEMS: PaletteItem[] = [
+  { key: "input", label: "Input file", hint: "demux + decode", section: "input", keywords: ["source", "open", "file", "demux", "decode"], description: "A media file to read.", spec: { kind: "input" } },
+  ...(["video", "audio", "subtitle"] as const).flatMap((m) => [selectorItem(m), encoderItem(m), paramsItem(m), ...(m === "video" ? VIDEO_EXTRAS : [])]),
+  { key: "muxer", label: "Output file", hint: "mux", section: "input", keywords: ["mux", "save", "container", "mp4", "mkv", "export"], description: "The file to write.", spec: { kind: "muxer" } },
+  ...filterItems("video"),
+  ...filterItems("audio"),
 ];
 
 /** Every filter of this ffmpeg build that has no curated node, as generic items. */

@@ -2,6 +2,7 @@
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 import type { Diagnostic, Graph } from "../model/types";
 import { inactiveNodes } from "../model/active";
+import { unpickedNodes } from "../model/selectors";
 import { serialize, type SerializeResult } from "../serializer";
 import { useGraph } from "../store/graph";
 import { validate } from "../validation/diagnostics";
@@ -37,7 +38,9 @@ export function DerivedProvider({ children }: { children: ReactNode }) {
       if (d.nodeId) byNode.set(d.nodeId, [...(byNode.get(d.nodeId) ?? []), d]);
       if (d.edgeId) byEdge.set(d.edgeId, [...(byEdge.get(d.edgeId) ?? []), d]);
     }
+    // switched-off Outputs, and what is left out because a selector picked no stream
     const inactive = inactiveNodes(graph);
+    for (const id of unpickedNodes(graph)) if (graph.nodes.find((n) => n.id === id)?.data.kind !== "selector") inactive.add(id);
     return { graph, ser, neg, diagnostics, errors: diagnostics.filter((d) => d.severity === "error").length, byNode, byEdge, inactive };
   }, [nodes, edges, caps, gpus]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

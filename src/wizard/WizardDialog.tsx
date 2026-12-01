@@ -17,8 +17,9 @@ import {
   type WizardChoices,
 } from "./build";
 
-type Step = "file" | "video" | "audio" | "output";
-const STEP_LABEL: Record<Step, string> = { file: "File", video: "Video", audio: "Audio", output: "Subtitles & output" };
+type Step = "file" | "video" | "audio" | "subtitles";
+const STEP_LABEL: Record<Step, string> = { file: "Files", video: "Video", audio: "Audio", subtitles: "Subtitles" };
+const REUSABLE = "Reusable: pick streams by rules (language, channels), so the graph works with other files";
 
 const lang = (s: StreamInfo) => s.tags?.language;
 const title = (s: StreamInfo) => s.tags?.title;
@@ -46,8 +47,13 @@ export function WizardDialog({ onClose, onCreate }: { onClose: () => void; onCre
   const [step, setStep] = useState<Step>("file");
 
   const steps = useMemo<Step[]>(() => {
-    if (!probe) return ["file", "video", "audio", "output"];
-    return ["file", ...(videoStreams(probe).length ? ["video" as const] : []), ...(audioStreams(probe).length ? ["audio" as const] : []), "output"];
+    if (!probe) return ["file", "video", "audio", "subtitles"];
+    return [
+      "file",
+      ...(videoStreams(probe).length ? ["video" as const] : []),
+      ...(audioStreams(probe).length ? ["audio" as const] : []),
+      ...(subtitleStreams(probe).length ? ["subtitles" as const] : []),
+    ];
   }, [probe]);
   const at = steps.indexOf(step);
 
@@ -69,12 +75,10 @@ export function WizardDialog({ onClose, onCreate }: { onClose: () => void; onCre
   };
 
   const set = <K extends "video" | "audio" | "subtitles">(k: K, patch: Partial<WizardChoices[K]>) => setC((x) => (x ? { ...x, [k]: { ...x[k], ...patch } } : x));
-  const toggleStream = (k: "video" | "audio", index: number, on: boolean) =>
-    setC((x) => {
-      if (!x) return x;
-      const streams = on ? [...x[k].streams, index].sort((a, b) => a - b) : x[k].streams.filter((i) => i !== index);
-      return { ...x, [k]: { ...x[k], streams } };
-    });
+  type StreamKind = "video" | "audio" | "subtitles";
+  const setStreams = (k: StreamKind, streams: number[]) => setC((x) => (x ? { ...x, [k]: { ...x[k], streams: [...streams].sort((a, b) => a - b) } } : x));
+  const toggleStream = (k: StreamKind, index: number, on: boolean) =>
+    c && setStreams(k, on ? [...c[k].streams, index] : c[k].streams.filter((i) => i !== index));
 
   const create = () => {
     if (!probe || !c) return;
@@ -84,7 +88,7 @@ export function WizardDialog({ onClose, onCreate }: { onClose: () => void; onCre
     });
   };
 
-  const nothing = !!c && !c.video.streams.length && !c.audio.streams.length && !(c.subtitles.copy && probe && subtitleStreams(probe).length);
+  const nothing = !!c && !c.video.streams.length && !c.audio.streams.length && !c.subtitles.streams.length;
   const last = at === steps.length - 1;
 
   return (
@@ -114,18 +118,28 @@ export function WizardDialog({ onClose, onCreate }: { onClose: () => void; onCre
               {probing && <p className="muted small">Reading streams…</p>}
               {error && <p className="error-text">{error}</p>}
               {probe && (
-                <ul className="wizard-summary muted small">
+                <ul className="wizard-summary small">
                   {probe.streams.map((s) => (
-                    <li key={s.index}>{s.codec_type}: {streamLabel(s)}</li>
+                    <li key={s.index} className={`media-${s.codec_type}`}>{s.codec_type}: {streamLabel(s)}</li>
                   ))}
                 </ul>
+              )}
+              {probe && c && (
+                <label className="field">
+                  <span className="field-label">Output file</span>
+                  <span className="field-control">
+                    <input type="text" value={c.output} onChange={(e) => setC({ ...c, output: e.target.value })} />
+                    <button onClick={async () => { const p = await ipc.pickSaveFile(c.output); if (p) setC({ ...c, output: p }); }}>Browse…</button>
+                  </span>
+                </label>
               )}
             </>
           )}
 
           {step === "video" && probe && c && (
             <>
-              <Streams list={videoStreams(probe)} chosen={c.video.streams} onToggle={(i, on) => toggleStream("video", i, on)} />
+              <Streams list={videoStreams(probe)} chosen={c.video.streams} onToggle={(i, on) => toggleStream("video", i, on)} onSet={(s) => setStreams("video", s)} />
+              <Toggle label={REUSABLE} checked={c.video.reusable} onChange={(v) => set("video", { reusable: v })} />
               <Toggle label="GPU (NVIDIA decode, Scale (CUDA), nvenc)" disabled={!hasNvenc(caps)} hint={hasNvenc(caps) ? undefined : "This ffmpeg build has no nvenc encoder."} checked={c.video.gpu} onChange={(gpu) => {
                 const list = codecChoices("video", caps, gpu).map((x) => x.value);
                 set("video", { gpu, codec: gpu ? (list.includes("hevc_nvenc") ? "hevc_nvenc" : (list[0] ?? COPY)) : c.video.codec === COPY ? COPY : defaultChoices({ path, probe }, caps).video.codec });
@@ -155,7 +169,8 @@ export function WizardDialog({ onClose, onCreate }: { onClose: () => void; onCre
 
           {step === "audio" && probe && c && (
             <>
-              <Streams list={audioStreams(probe)} chosen={c.audio.streams} onToggle={(i, on) => toggleStream("audio", i, on)} />
+              <Streams list={audioStreams(probe)} chosen={c.audio.streams} onToggle={(i, on) => toggleStream("audio", i, on)} onSet={(s) => setStreams("audio", s)} />
+              <Toggle label={REUSABLE} checked={c.audio.reusable} onChange={(v) => set("audio", { reusable: v })} />
               <label className="field">
                 <span className="field-label">Audio codec</span>
                 <span className="field-control">
@@ -167,7 +182,7 @@ export function WizardDialog({ onClose, onCreate }: { onClose: () => void; onCre
               </label>
               <fieldset className="wizard-filters" disabled={c.audio.codec === COPY}>
                 <legend>Filters{c.audio.codec === COPY ? " (not with Copy)" : ""}</legend>
-                {audioStreams(probe).some((s) => (s.channels ?? 0) > 2) && (
+                {(c.audio.reusable || audioStreams(probe).some((s) => (s.channels ?? 0) > 2)) && (
                   <Toggle label="Downmix to stereo (streams with more than 2 channels)" checked={c.audio.downmix} onChange={(v) => set("audio", { downmix: v })} />
                 )}
                 <Toggle label="Normalize loudness (EBU R128, sets 48 kHz)" checked={c.audio.normalize} onChange={(v) => set("audio", { normalize: v })} />
@@ -176,31 +191,21 @@ export function WizardDialog({ onClose, onCreate }: { onClose: () => void; onCre
             </>
           )}
 
-          {step === "output" && probe && c && (
+          {step === "subtitles" && probe && c && (
             <>
-              {subtitleStreams(probe).length > 0 ? (
-                <>
-                  <Toggle label={`Copy subtitles (${subtitleStreams(probe).length})`} checked={c.subtitles.copy} onChange={(v) => set("subtitles", { copy: v })} />
-                  {c.subtitles.copy && needsMovText(c.output) && (
-                    <p className="muted small">
-                      MP4 only takes mov_text subtitles: text subtitles are converted
-                      {subtitleStreams(probe).some((s) => !isTextSubtitle(s)) ? ", picture subtitles are left out" : ""}.
-                    </p>
-                  )}
-                </>
-              ) : (
-                <p className="muted small">This file has no subtitles.</p>
+              <Streams list={subtitleStreams(probe)} chosen={c.subtitles.streams} onToggle={(i, on) => toggleStream("subtitles", i, on)} onSet={(s) => setStreams("subtitles", s)} />
+              <Toggle label={REUSABLE} checked={c.subtitles.reusable} onChange={(v) => set("subtitles", { reusable: v })} />
+              {c.subtitles.streams.length > 0 && needsMovText(c.output) && (
+                <p className="muted small">
+                  MP4 only takes mov_text subtitles: text subtitles are converted
+                  {subtitleStreams(probe).some((s) => c.subtitles.streams.includes(s.index) && !isTextSubtitle(s)) ? ", picture subtitles are left out" : ""}.
+                </p>
               )}
-              <label className="field">
-                <span className="field-label">Output file</span>
-                <span className="field-control">
-                  <input type="text" value={c.output} onChange={(e) => setC({ ...c, output: e.target.value })} />
-                  <button onClick={async () => { const p = await ipc.pickSaveFile(c.output); if (p) setC({ ...c, output: p }); }}>Browse…</button>
-                </span>
-              </label>
-              {nothing && <p className="error-text">No stream is selected.</p>}
             </>
           )}
+
+          {last && step !== "file" && c && nothing && <p className="error-text">No stream is selected.</p>}
+          {last && c && !c.output.trim() && <p className="error-text">Set an output file in the first step.</p>}
         </div>
 
         <div className="row end">
@@ -226,13 +231,25 @@ function Toggle({ label, checked, onChange, disabled, hint }: { label: string; c
   );
 }
 
-function Streams({ list, chosen, onToggle }: { list: StreamInfo[]; chosen: number[]; onToggle: (index: number, on: boolean) => void }) {
+function Streams({ list, chosen, onToggle, onSet }: { list: StreamInfo[]; chosen: number[]; onToggle: (index: number, on: boolean) => void; onSet: (indexes: number[]) => void }) {
+  const all = list.map((s) => s.index);
   return (
     <fieldset className="wizard-streams">
-      <legend>Streams</legend>
-      {list.map((s) => (
-        <Toggle key={s.index} label={streamLabel(s)} checked={chosen.includes(s.index)} onChange={(on) => onToggle(s.index, on)} />
-      ))}
+      <legend>
+        Streams
+        {list.length > 1 && (
+          <span className="wizard-select-tools">
+            <button className="link" onClick={() => onSet(all)}>All</button>
+            <button className="link" onClick={() => onSet([])}>None</button>
+            <button className="link" onClick={() => onSet(all.filter((i) => !chosen.includes(i)))}>Invert</button>
+          </span>
+        )}
+      </legend>
+      <div className="wizard-stream-list">
+        {list.map((s) => (
+          <Toggle key={s.index} label={streamLabel(s)} checked={chosen.includes(s.index)} onChange={(on) => onToggle(s.index, on)} />
+        ))}
+      </div>
     </fieldset>
   );
 }

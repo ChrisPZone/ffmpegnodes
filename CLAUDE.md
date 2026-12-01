@@ -26,7 +26,7 @@ ffmpegnodes: a Tauri 2 + React 19 + React Flow (@xyflow/react) node editor that 
 
 ## Architecture rules
 
-- **Pad domains** are `frames`, `packets` and `params` (`src/model/types.ts`).
+- **Pad domains** are `frames`, `packets`, `params` and `streams` (`src/model/types.ts`).
   - Pads connect only when domain and media are equal (`padsCompatible`).
   - Input pads are `f{streamIndex}` for frames and `p{streamIndex}` for packets.
   - Curated filters use `in` / `out`.
@@ -36,6 +36,13 @@ ffmpegnodes: a Tauri 2 + React 19 + React Flow (@xyflow/react) node editor that 
   - Code that needs an encoder's codec or params should use the resolved graph or `resolveEncoder`.
   - An encoder without parameters is an error, and its stream is left out of the command.
   - Quick fixes for encoder settings must target `paramsId`, not the encoder.
+- **Stream Selectors** (`kind: "selector"`, `src/model/selectors.ts`): pick one stream of an Input by rule (media, languages in preference order, min. channels, commentary/forced/SDH, title regex, "Nth best"), so a graph keeps working when the Input file changes.
+  - The Input always has a `streams` pad (domain `streams`, also without a probe); it feeds the selector's `src` pad. The selector's `frames` / `packets` pads stand for the picked stream.
+  - `resolveSelectors(g)` rewires every selector wire to the picked Input pad (`f<n>` / `p<n>`, same wire id) and drops the selectors. It runs inside `resolveEncoders`, so everything that already calls that sees plain Input wires. Code that walks the editor graph back to an Input (`slotSource`, `letterboxSource`, `hdr10plusCopySource`, `upstreamInput`) looks through selectors with `throughSelector` / `selectorPick`.
+  - A selector that picks nothing takes out what only it feeds (`unpickedNodes`); the canvas dims those like a disabled Output. `required` makes it an error instead (`selectorDiagnostics`, added by `validate`).
+  - Ranking (`rankStreams`): language order, then video pixels / audio channels (`channelKeys`: most first, or with `targetChannels` set the exact layout first, then more channels with the fewest extra, then fewer), codec tier (`audioCodecTier`), bitrate (`bit_rate` or the mkv `BPS` tag), default flag / subtitles: default flag, text before bitmap, no bitrate (more data is usually SDH or commentary). Ties keep stream order.
+  - "Use selectors" on an Input (`src/store/addSelectors.ts`) puts every wired stream behind a selector whose rules (language, `targetChannels`, and `nth`) pick that same stream, so the command does not change.
+  - The Recode wizard's "Reusable" options (per video / audio / subtitles) build the same graph and then run `insertSelectors` (with `only` / `place` / `moveInput: false`) on the reusable streams. Reusable audio always gets the downmix when it is on, since another file may have surround audio.
 - **Disabled Outputs** (`MuxerNodeData.disabled`): `src/model/active.ts`.
   - `inactiveNodes(g)` is the disabled Outputs plus every node that only feeds them. Nodes that feed no Output at all are not included.
   - `activeGraph(g)` removes them. It runs at the start of `serialize` and `gpuResidency`, so the command, GPU residency, negotiation and devices only see what runs. Code that analyses "what will run" must use it too.

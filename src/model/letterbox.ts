@@ -1,6 +1,7 @@
 // Helpers for the "Remove letterbox" node: where its frames come from, the detection
 // options from its params, and its diagnostics.
 import { parseInputPad } from "../nodes/defs";
+import { throughSelector } from "./selectors";
 import type { Diagnostic, FilterNodeData, GNode, Graph, InputNodeData, LetterboxOptions, ParamValues, StreamInfo } from "./types";
 
 export const LETTERBOX_ID = "letterbox";
@@ -18,10 +19,11 @@ export function letterboxSource(g: Graph, nodeId: string): LetterboxSource | und
   for (let hops = 0; hops < 200; hops++) {
     const e = g.edges.find((x) => x.target === id);
     if (!e) return undefined;
-    const src = g.nodes.find((x) => x.id === e.source);
+    const via = throughSelector(g, e.source, e.sourceHandle ?? "");
+    const src = via?.node;
     if (!src) return undefined;
     if (src.data.kind === "input") {
-      const pad = parseInputPad(e.sourceHandle ?? "");
+      const pad = parseInputPad(via.handle);
       const stream = src.data.probe?.streams.find((s) => s.index === pad?.streamIndex);
       return { input: src as GNode<InputNodeData>, stream, hops };
     }
