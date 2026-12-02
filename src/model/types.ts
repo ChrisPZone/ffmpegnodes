@@ -1,8 +1,11 @@
 // Core data model shared by the editor, serializer and validator.
 
 export type Media = "video" | "audio" | "subtitle" | "data" | "attachment";
-/** frames = decoded (what filters consume/produce); packets = encoded (what encoders produce, muxers consume). */
-export type Domain = "frames" | "packets" | "params";
+/**
+ * frames = decoded (what filters consume/produce); packets = encoded (what encoders produce, muxers consume);
+ * params = encoder settings; streams = all streams of an Input, for Stream Selector nodes.
+ */
+export type Domain = "frames" | "packets" | "params" | "streams";
 
 export interface PadType {
   domain: Domain;
@@ -68,6 +71,8 @@ export interface StreamInfo {
   sample_rate?: string;
   channels?: number;
   channel_layout?: string;
+  bit_rate?: string;
+  color_transfer?: string;
   duration?: string;
   tags?: Record<string, string>;
   disposition?: Record<string, number>;
@@ -310,8 +315,39 @@ export interface Hdr10PlusNodeData {
   [k: string]: unknown;
 }
 
+/**
+ * Picks one stream of the Input wired to its "src" pad by rule, so the graph survives a new
+ * Input file (see model/selectors.ts). Its frames/packets pads stand for the picked stream.
+ */
+export interface SelectorNodeData {
+  kind: "selector";
+  media: EncoderMedia;
+  /** Languages in preference order, e.g. "eng, ger"; "" = any. */
+  languages: string;
+  /** Audio: fewest channels a stream must have; 0 = any. */
+  minChannels: number;
+  /**
+   * Audio: channel count to rank by. 0 = most channels first; N = exactly N first, then more
+   * (fewest extra first, they can be downmixed), then fewer.
+   */
+  targetChannels: number;
+  /** Skip commentary and audio description (disposition or "commentary" in the title). */
+  skipCommentary: boolean;
+  /** Skip streams whose title matches this regular expression (case-insensitive). */
+  excludeTitle: string;
+  /** Subtitles: forced and SDH (hearing impaired) streams. */
+  forced: "any" | "skip" | "only";
+  hearingImpaired: "any" | "skip" | "only";
+  /** 0 = the best match, 1 = the second best, … */
+  nth: number;
+  /** No match is an error; otherwise the stream and what only it feeds are left out. */
+  required: boolean;
+  [k: string]: unknown;
+}
+
 export type NodeData =
   | InputNodeData
+  | SelectorNodeData
   | FilterNodeData
   | EncoderParamsNodeData
   | EncoderNodeData

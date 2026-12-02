@@ -4,7 +4,8 @@ import { autoExrLayer, exrLayers, type ExrHeader } from "../model/exr";
 import { describeFormat, formatFromStream } from "../model/format";
 import { encoderOnGpuFrames, gpuResidency, isGpuEncoder, upstreamInput } from "../model/hw";
 import { encodersUsing, paramsNodeOf, PARAMS_PAD, resolveEncoder } from "../model/encoders";
-import type { EncoderNodeData, EncoderParamsNodeData, FilterNodeData, GNode, Hdr10PlusNodeData, InputNodeData, InputOptions, Media, MuxerNodeData, MuxSlot, NodeData, ParamDef, ParamValues, PreviewNodeData } from "../model/types";
+import type { EncoderNodeData, EncoderParamsNodeData, FilterNodeData, GNode, Hdr10PlusNodeData, InputNodeData, InputOptions, Media, MuxerNodeData, MuxSlot, NodeData, ParamDef, ParamValues, PreviewNodeData, SelectorNodeData } from "../model/types";
+import { channelsName, describePick, rankStreams, selectorPick } from "../model/selectors";
 import { openPreview, renderPreview, usePreviews } from "../ui/previews";
 import { PreviewTimeInput, previewTimeHelp } from "../ui/PreviewDialog";
 import { defaultFlavor, formatCommand } from "../serializer/shellQuote";
@@ -89,6 +90,8 @@ function NodeInspector({ id, data }: { id: string; data: NodeData }) {
       return <PreviewInspector id={id} d={data} />;
     case "hdr10plus":
       return <Hdr10PlusInspector id={id} d={data} />;
+    case "selector":
+      return <SelectorInspector id={id} d={data} />;
   }
 }
 
@@ -833,6 +836,100 @@ function Hdr10PlusInspector({ id, d }: { id: string; d: Hdr10PlusNodeData }) {
     </>
   );
 }
+
+// ---------------------------------------------------------------- stream selector
+
+function SelectorInspector({ id, d }: { id: string; d: SelectorNodeData }) {
+  const update = useUpdate<SelectorNodeData>(id);
+  const nodes = useGraph((s) => s.nodes);
+  const edges = useGraph((s) => s.edges);
+  const g = { nodes: nodes as GNode[], edges };
+  const pick = selectorPick(g, id);
+  const ranked = pick.input?.data.probe ? rankStreams(d, pick.input.data.probe.streams) : [];
+  const triOptions = (what: string) => (
+    <>
+      <option value="any">Any</option>
+      <option value="skip">Skip {what}</option>
+      <option value="only">Only {what}</option>
+    </>
+  );
+  return (
+    <>
+      <p className="muted small">Picks one {d.media} stream of the Input by these rules, so the graph keeps working with another file. Wire the Input's <b>streams</b> pad into it.</p>
+      <Field label="Languages" hint="Language codes in order of preference, e.g. eng, ger. Empty: any language.">
+        <CommitText value={d.languages} placeholder="any" onCommit={(languages) => update({ languages })} />
+      </Field>
+      {d.media === "audio" && (
+        <>
+          <Field label="Min. channels" hint="Skip streams with fewer channels (6 = 5.1). 0: any.">
+            <input type="number" min={0} max={16} value={d.minChannels} onChange={(e) => update({ minChannels: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
+          </Field>
+          <Field label="Prefer" hint="Most channels, or the layout you encode to: exact matches first, then streams with more channels (downmixed), then fewer.">
+            <select value={d.targetChannels} onChange={(e) => update({ targetChannels: Number(e.target.value) })}>
+              <option value={0}>Most channels</option>
+              {[...new Set([2, 6, 8, d.targetChannels].filter((n) => n > 0))].sort((a, b) => a - b).map((n) => (
+                <option key={n} value={n}>{channelsName(n)}</option>
+              ))}
+            </select>
+          </Field>
+        </>
+      )}
+      {d.media === "subtitle" && (
+        <>
+          <Field label="Forced" hint="Forced subtitles only show foreign-language parts.">
+            <select value={d.forced} onChange={(e) => update({ forced: e.target.value as SelectorNodeData["forced"] })}>{triOptions("forced")}</select>
+          </Field>
+          <Field label="SDH" hint="Subtitles for the deaf and hard of hearing.">
+            <select value={d.hearingImpaired} onChange={(e) => update({ hearingImpaired: e.target.value as SelectorNodeData["hearingImpaired"] })}>{triOptions("SDH")}</select>
+          </Field>
+        </>
+      )}
+      {d.media !== "video" && (
+        <Field label="Skip commentary" hint="Commentary and audio description (by disposition, or 'commentary' in the title).">
+          <Toggle checked={d.skipCommentary} onChange={(skipCommentary) => update({ skipCommentary })} label="Skip commentary" />
+        </Field>
+      )}
+      <Field label="Skip titles" hint="Regular expression, case-insensitive. Streams whose title matches are skipped.">
+        <CommitText value={d.excludeTitle} placeholder="e.g. director|signs" onCommit={(excludeTitle) => update({ excludeTitle })} />
+      </Field>
+      <Field label="Pick" hint="Best match, or the next ones (to use two streams of the same kind).">
+        <select value={d.nth} onChange={(e) => update({ nth: Number(e.target.value) })}>
+          {[0, 1, 2, 3].map((n) => (
+            <option key={n} value={n}>{n === 0 ? "Best match" : `${n + 1}${n === 1 ? "nd" : n === 2 ? "rd" : "th"} best`}</option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Required" hint="On: no match is an error. Off: the stream and what only it feeds are left out.">
+        <Toggle checked={d.required} onChange={(required) => update({ required })} label="Required" />
+      </Field>
+      <Section title="Matching streams">
+        <p className="muted small">{SELECTOR_RANKING[d.media]}</p>
+        {!pick.input ? (
+          <p className="muted small">Not connected to an Input.</p>
+        ) : !pick.input.data.probe ? (
+          <p className="muted small">The Input has no file yet.</p>
+        ) : ranked.length === 0 ? (
+          <p className="muted small">No stream matches.</p>
+        ) : (
+          <ol className="selector-matches">
+            {ranked.map((s) => (
+              <li key={s.index} className={s === pick.stream ? "picked" : ""}>
+                {describePick(s)}
+                {s.tags?.title ? <span className="muted"> · {s.tags.title}</span> : null}
+              </li>
+            ))}
+          </ol>
+        )}
+      </Section>
+    </>
+  );
+}
+
+const SELECTOR_RANKING: Record<SelectorNodeData["media"], string> = {
+  video: "Best first: language order, then resolution, bitrate, default flag. Cover images are skipped.",
+  audio: "Best first: language order, then channels (most, or the preferred layout), codec (lossless > DTS > E-AC-3 > AC-3 > others), bitrate, default flag.",
+  subtitle: "Best first: language order, then default flag, text before image subtitles.",
+};
 
 // ---------------------------------------------------------------- preview
 

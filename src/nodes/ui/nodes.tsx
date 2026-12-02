@@ -1,7 +1,9 @@
 import { useConnection, type NodeProps } from "@xyflow/react";
 import { useEffect, type ReactNode } from "react";
 import { PARAMS_PAD, resolveEncoder } from "../../model/encoders";
-import type { EncoderNodeData, EncoderParamsNodeData, EncoderSettings, FilterNodeData, Hdr10PlusNodeData, InputNodeData, Media, MuxerNodeData, PadDef, PreviewNodeData } from "../../model/types";
+import type { EncoderNodeData, EncoderParamsNodeData, EncoderSettings, FilterNodeData, Hdr10PlusNodeData, InputNodeData, Media, MuxerNodeData, PadDef, PreviewNodeData, SelectorNodeData } from "../../model/types";
+import { channelsName, describePick, selectorPick } from "../../model/selectors";
+import { useShallow } from "zustand/react/shallow";
 import { thumbSize } from "../../ui/imageView";
 import { openPreview, renderPreview, usePreviews } from "../../ui/previews";
 import { useGraph, type AppNode } from "../../store/graph";
@@ -192,15 +194,18 @@ function MuxerNode({ id, data, selected }: NodeProps<AppNode>) {
     }
     const via = slotSource({ nodes: nodes as GNode[], edges }, e);
     const src = via.node;
+    const sel = via.selector ? nodes.find((n) => n.id === via.selector)?.data : undefined;
     const pad = findPad(src, via.edge.sourceHandle, "source");
-    const media = pad?.type.media === "any" ? undefined : pad?.type.media;
+    const media = pad?.type.media === "any" ? undefined : (pad?.type.media ?? (sel?.kind === "selector" ? sel.media : undefined));
     const k = media ? (counters[media] = (counters[media] ?? -1) + 1) : 0;
     const what =
       src?.data.kind === "encoder"
         ? resolveEncoder({ nodes: nodes as GNode[], edges }, src as GNode<EncoderNodeData>).codec
         : src?.data.kind === "input"
           ? "copy"
-          : "?";
+          : via.selector
+            ? "no stream"
+            : "?";
     labels.set(slot.id, { label: `${media ?? "?"} ${k} · ${what}${via.hdr10plus ? " · HDR10+" : ""}${slot.language ? ` [${slot.language}]` : ""}`, media });
   }
   const inputs: PadDef[] = getPads({ id, position: { x: 0, y: 0 }, data: d }).inputs.map((p) => ({ ...p, label: labels.get(p.id)?.label ?? p.label }));
@@ -220,6 +225,38 @@ function MuxerNode({ id, data, selected }: NodeProps<AppNode>) {
     </NodeShell>
   );
 }
+
+function SelectorNode({ id, data, selected }: NodeProps<AppNode>) {
+  const d = data as SelectorNodeData;
+  const pads = getPads({ id, position: { x: 0, y: 0 }, data: d });
+  const pick = useGraph(useShallow((s) => {
+    const p = selectorPick(s as { nodes: GNode[]; edges: GEdge[] }, id);
+    return { stream: p.stream ? describePick(p.stream) : "", problem: p.problem ?? "", matches: p.matches };
+  }));
+  const rules = [
+    d.languages.trim() ? d.languages.trim() : "any language",
+    d.media === "audio" && d.minChannels > 0 ? `≥ ${d.minChannels} ch` : "",
+    d.media === "audio" && d.targetChannels > 0 ? `prefer ${channelsName(d.targetChannels)}` : "",
+    d.media === "subtitle" && d.forced !== "any" ? (d.forced === "only" ? "forced only" : "no forced") : "",
+    d.media === "subtitle" && d.hearingImpaired !== "any" ? (d.hearingImpaired === "only" ? "SDH only" : "no SDH") : "",
+    d.nth > 0 ? `${ordinal(d.nth + 1)} best` : "",
+  ].filter(Boolean);
+  const result =
+    pick.stream ||
+    (pick.problem === "unwired" ? "connect an Input" : pick.problem === "noprobe" ? "no file yet" : d.required ? "no match" : "no match: left out");
+  return (
+    <NodeShell id={id} title={nodeTitle(d)} media={d.media} selected={selected} inputs={pads.inputs} outputs={pads.outputs}>
+      <div className="face">
+        <div className="face-row muted small">{rules.join(" · ")}</div>
+        <div className={`face-row ${pick.stream ? "" : d.required && pick.problem === "nomatch" ? "error-text" : "muted"}`} title={pick.matches ? `${pick.matches} matching` : undefined}>
+          → <b>{result}</b>
+        </div>
+      </div>
+    </NodeShell>
+  );
+}
+
+const ordinal = (n: number) => `${n}${n === 2 ? "nd" : n === 3 ? "rd" : "th"}`;
 
 const THUMB_MAX = { width: 176, height: 176 };
 const THUMB_EMPTY = { width: 176, height: 99 };
@@ -299,4 +336,5 @@ export const nodeTypes = {
   "ff-muxer": MuxerNode,
   "ff-preview": PreviewNode,
   "ff-hdr10plus": Hdr10PlusNode,
+  "ff-selector": SelectorNode,
 };

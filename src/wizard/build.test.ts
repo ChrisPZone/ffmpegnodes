@@ -4,6 +4,7 @@ import { serialize } from "../serializer";
 import { validate } from "../validation/diagnostics";
 import { negotiate } from "../validation/negotiate";
 import { PARAMS_PAD } from "../nodes/defs";
+import type { SelectorNodeData } from "../model/types";
 import { buildRecodeGraph, codecChoices, COPY, defaultChoices, defaultOutputPath, LAYOUT, type WizardChoices } from "./build";
 
 const PROBE: ProbeResult = {
@@ -47,11 +48,11 @@ const check = (g: Graph) => {
 };
 
 describe("recode wizard: defaults", () => {
-  it("ticks only the first video stream (not cover art) and the first audio stream", () => {
+  it("ticks only the first video stream (not cover art), the first audio and the first subtitle stream", () => {
     const c = defaultChoices(SRC, CAPS);
     expect(c.video).toMatchObject({ streams: [0], codec: "libx264", gpu: false, deinterlace: false });
     expect(c.audio).toMatchObject({ streams: [1], codec: "aac" });
-    expect(c.subtitles.copy).toBe(true);
+    expect(c.subtitles).toEqual({ streams: [4], reusable: false });
     expect(c.output).toBe("C:/v/movie-recode.mkv");
     const cover = { ...PROBE, streams: [PROBE.streams[6], { ...PROBE.streams[0], index: 7, field_order: "tt" }] };
     expect(defaultChoices({ path: "x.mkv", probe: cover }, CAPS).video).toMatchObject({ streams: [7], deinterlace: true });
@@ -73,6 +74,7 @@ describe("recode wizard: generated graph", () => {
       c.video.scale = true;
       c.audio.streams = [1, 2, 3];
       c.audio.downmix = true;
+      c.subtitles.streams = [4, 5];
     }), newId);
     expect(ofKind(g, "input")).toHaveLength(1);
     expect(ofKind(g, "muxer")).toHaveLength(1);
@@ -95,7 +97,7 @@ describe("recode wizard: generated graph", () => {
       c.video.codec = COPY;
       c.video.scale = true;
       c.audio.streams = [2];
-      c.subtitles.copy = false;
+      c.subtitles.streams = [];
     }), newId);
     expect(filters(g)).toEqual([]);
     expect(ofKind(g, "encparams").map((n) => n.data.media)).toEqual(["audio"]);
@@ -175,5 +177,49 @@ describe("recode wizard: layout", () => {
     expect(ofKind(g, "encoder").map((n) => n.position.y)).toEqual([b, b + rowH.video + b, b + rowH.video + b + rowH.audio]);
     // parameters nodes sit above their rows, clear of the frames wires
     expect(ofKind(g, "encparams").map((n) => n.position.y)).toEqual([0, b + rowH.video]);
+  });
+});
+
+describe("recode wizard: reusable streams", () => {
+  const reusable = (c: WizardChoices) => {
+    c.video.reusable = true;
+    c.audio.reusable = true;
+    c.subtitles.reusable = true;
+  };
+
+  it("puts the chosen streams behind selectors without changing the command", () => {
+    const pick = (c: WizardChoices) => {
+      c.audio.streams = [1, 2];
+      c.subtitles.streams = [4];
+    };
+    const plain = buildRecodeGraph(SRC, choices(pick), newId);
+    const g = buildRecodeGraph(SRC, choices((c) => { pick(c); reusable(c); }), newId);
+    expect(check(g)).toBe(check(plain));
+    const sel = ofKind(g, "selector").map((n) => n.data as SelectorNodeData);
+    expect(sel.map((d) => [d.media, d.languages])).toEqual([["video", ""], ["audio", "eng"], ["audio", "ger"], ["subtitle", "eng"]]);
+    // only the streams pad is wired straight from the Input
+    const input = ofKind(g, "input")[0];
+    expect(new Set(g.edges.filter((e) => e.source === input.id).map((e) => e.sourceHandle))).toEqual(new Set(["streams"]));
+    expect(input.position.x).toBe(LAYOUT.inputX - LAYOUT.selectorGap);
+  });
+
+  it("follows the languages in a file with another stream order", () => {
+    const g = buildRecodeGraph(SRC, choices((c) => { c.audio.streams = [2]; c.subtitles.streams = []; reusable(c); }), newId);
+    const input = ofKind(g, "input")[0] as GNode<InputNodeData>;
+    const swapped: ProbeResult = { ...PROBE, streams: PROBE.streams.map((s) => (s.index === 1 ? { ...s, tags: { language: "ger" } } : s.index === 2 ? { ...s, tags: { language: "eng" } } : s)) };
+    input.data = { ...input.data, probe: swapped };
+    expect(check(g)).toContain("-map 0:a:0 -c:a:0 aac");
+  });
+
+  it("only puts reusable media behind selectors", () => {
+    const g = buildRecodeGraph(SRC, choices((c) => { c.audio.reusable = true; }), newId);
+    expect(ofKind(g, "selector").map((n) => n.data.media)).toEqual(["audio"]);
+    expect(check(g)).toContain("-map 0:v:0");
+  });
+
+  it("always adds the downmix with reusable audio, also for a stereo stream", () => {
+    const pick = (c: WizardChoices) => { c.audio.streams = [2]; c.audio.downmix = true; };
+    expect(filters(buildRecodeGraph(SRC, choices(pick), newId))).toEqual([]);
+    expect(filters(buildRecodeGraph(SRC, choices((c) => { pick(c); c.audio.reusable = true; }), newId))).toEqual(["pan"]);
   });
 });

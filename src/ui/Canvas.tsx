@@ -6,6 +6,7 @@ import { nodeTypes } from "../nodes/ui/nodes";
 import { useGraph } from "../store/graph";
 import { previewPad } from "../store/addPreview";
 import { canAddHdr10Plus } from "../store/addHdr10Plus";
+import { canAddSelectors } from "../store/addSelectors";
 import { checkConnection } from "../validation/connections";
 import { useDerived } from "./derived";
 import { PALETTE_MIME } from "./palette";
@@ -206,6 +207,11 @@ export function Canvas() {
           {menu.ids.length === 1 && canAddHdr10Plus(useGraph.getState().nodes as GNode[], useGraph.getState().edges, menu.ids[0]) && (
             <button role="menuitem" onClick={menuAction(() => addHdr10Plus(menu.ids[0]))}>
               Add HDR10+
+            </button>
+          )}
+          {menu.ids.length === 1 && canAddSelectors(useGraph.getState().nodes as GNode[], useGraph.getState().edges, menu.ids[0]) && (
+            <button role="menuitem" title="Wire the used streams through Stream Selectors, so the graph keeps working with another file" onClick={menuAction(() => useGraph.getState().addSelectors(menu.ids[0]))}>
+              Use selectors
             </button>
           )}
           <button role="menuitem" className="danger" onClick={menuAction(() => removeNodes(menu.ids))}>

@@ -1,9 +1,10 @@
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, type Edge, type EdgeProps } from "@xyflow/react";
+import type { Domain } from "../model/types";
 import { useDerived } from "./derived";
 
 export interface PipeEdgeData extends Record<string, unknown> {
   media: string;
-  domain: "frames" | "packets" | "params";
+  domain: Domain;
   label?: string;
   conversion?: string;
   severity?: "error" | "warning";

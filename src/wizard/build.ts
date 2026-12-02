@@ -12,13 +12,15 @@ import {
   PARAMS_PAD,
 } from "../nodes/defs";
 import type { Capabilities, EncoderMedia, GEdge, GNode, Graph, MuxerNodeData, NodeData, ProbeResult, StreamInfo } from "../model/types";
+import { insertSelectors } from "../store/addSelectors";
 
 export const COPY = "copy";
 
 export interface WizardChoices {
-  video: { streams: number[]; codec: string; gpu: boolean; deinterlace: boolean; letterbox: boolean; denoise: boolean; deband: boolean; scale: boolean };
-  audio: { streams: number[]; codec: string; downmix: boolean; normalize: boolean; resample: boolean };
-  subtitles: { copy: boolean };
+  /** `reusable`: the streams go through Stream Selectors, so the graph works with other files. */
+  video: { streams: number[]; reusable: boolean; codec: string; gpu: boolean; deinterlace: boolean; letterbox: boolean; denoise: boolean; deband: boolean; scale: boolean };
+  audio: { streams: number[]; reusable: boolean; codec: string; downmix: boolean; normalize: boolean; resample: boolean };
+  subtitles: { streams: number[]; reusable: boolean };
   output: string;
 }
 
@@ -60,6 +62,7 @@ export function defaultChoices(src: WizardSource, caps?: Capabilities): WizardCh
   return {
     video: {
       streams: v ? [v.index] : [],
+      reusable: false,
       codec: vCodecs.includes("libx264") ? "libx264" : (vCodecs[0] ?? COPY),
       gpu: false,
       deinterlace: interlaced,
@@ -68,8 +71,8 @@ export function defaultChoices(src: WizardSource, caps?: Capabilities): WizardCh
       deband: false,
       scale: false,
     },
-    audio: { streams: a ? [a.index] : [], codec: aCodecs.includes("aac") ? "aac" : (aCodecs[0] ?? COPY), downmix: false, normalize: false, resample: false },
-    subtitles: { copy: subtitleStreams(src.probe).length > 0 },
+    audio: { streams: a ? [a.index] : [], reusable: false, codec: aCodecs.includes("aac") ? "aac" : (aCodecs[0] ?? COPY), downmix: false, normalize: false, resample: false },
+    subtitles: { streams: subtitleStreams(src.probe).slice(0, 1).map((s) => s.index), reusable: false },
     output: defaultOutputPath(src.path),
   };
 }
@@ -108,6 +111,8 @@ export const LAYOUT = {
   paramsGap: 330,
   encoderGap: 290,
   outputGap: 290,
+  /** With reusable streams the Input moves this far left and the selectors take its place. */
+  selectorGap: 300,
   rowH: { video: 190, audio: 170, subtitle: 150 } as Record<EncoderMedia, number>,
   /** Each media group starts with a band for its parameters node, so frames wires pass beneath it. */
   paramsBand: 140,
@@ -137,7 +142,7 @@ export function buildRecodeGraph(src: WizardSource, ch: WizardChoices, newId: (k
   const pick = (ids: number[]) => ids.map((i) => byIndex.get(i)).filter((s): s is StreamInfo => !!s);
   const vSel = pick(ch.video.streams);
   const aSel = pick(ch.audio.streams);
-  const sAll = ch.subtitles.copy ? subtitleStreams(src.probe) : [];
+  const sAll = pick(ch.subtitles.streams);
   const movText = needsMovText(ch.output);
   const sEnc = movText ? sAll.filter(isTextSubtitle) : [];
   const sCopy = movText ? [] : sAll;
@@ -156,7 +161,8 @@ export function buildRecodeGraph(src: WizardSource, ch: WizardChoices, newId: (k
     }
   };
   if (ch.video.codec !== COPY) addRows("video", vSel, () => videoChain(ch.video));
-  if (ch.audio.codec !== COPY) addRows("audio", aSel, (s) => audioChain(ch.audio, s.channels));
+  // reusable audio: another file may have surround audio, so the downmix is always added
+  if (ch.audio.codec !== COPY) addRows("audio", aSel, (s) => audioChain(ch.audio, ch.audio.reusable ? undefined : s.channels));
   addRows("subtitle", sEnc, () => []);
   const totalH = Math.max(y, 160);
 
@@ -171,7 +177,10 @@ export function buildRecodeGraph(src: WizardSource, ch: WizardChoices, newId: (k
   input.probe = src.probe;
   const gpu = ch.video.gpu && ch.video.codec !== COPY && vSel.length > 0;
   if (gpu) input.options = { ...input.options, hwaccel: "cuda", gpuFrames: "auto" };
-  const inId = add(input, LAYOUT.inputX, Math.round(totalH / 2 - LAYOUT.inputH(src.probe.streams.length) / 2));
+  const reusable = (s: StreamInfo) =>
+    s.codec_type === "video" ? ch.video.reusable : s.codec_type === "audio" ? ch.audio.reusable : s.codec_type === "subtitle" && ch.subtitles.reusable;
+  const anyReusable = [...vSel, ...aSel, ...sAll].some(reusable);
+  const inId = add(input, LAYOUT.inputX - (anyReusable ? LAYOUT.selectorGap : 0), Math.round(totalH / 2 - LAYOUT.inputH(src.probe.streams.length) / 2));
 
   // one parameters node per encoded media, in the band above its rows
   const params = new Map<EncoderMedia, string>();
@@ -217,5 +226,18 @@ export function buildRecodeGraph(src: WizardSource, ch: WizardChoices, newId: (k
     else toMux(inId, packetsPadId(s.index));
   }
   nodes.push({ id: muxId, position: { x: outX, y: Math.round(totalH / 2 - LAYOUT.outputH(order.length) / 2) }, data: mux });
-  return { nodes, edges };
+  if (!anyReusable) return { nodes, edges };
+
+  // selectors in the Input's old place: next to their encoder row, copied streams below the rows
+  const rowY = new Map(rows.map((r) => [r.stream.index, r.y]));
+  let below = y;
+  const place = (s: StreamInfo) => {
+    const at = rowY.get(s.index);
+    if (at !== undefined) return { x: LAYOUT.inputX, y: at };
+    const p = { x: LAYOUT.inputX, y: below };
+    below += LAYOUT.rowH[s.codec_type as EncoderMedia] ?? 150;
+    return p;
+  };
+  const r = insertSelectors(nodes, edges, inId, newId, { only: reusable, place, moveInput: false });
+  return { nodes: r.nodes, edges: r.edges };
 }

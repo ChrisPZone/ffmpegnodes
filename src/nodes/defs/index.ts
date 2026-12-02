@@ -16,8 +16,10 @@ import {
   type PadDef,
   type PadType,
   type PreviewNodeData,
+  type SelectorNodeData,
   type StreamInfo,
 } from "../../model/types";
+import { SELECTOR_FRAMES, SELECTOR_IN, SELECTOR_PACKETS, STREAMS_PAD, throughSelector } from "../../model/selectors";
 import { DEFAULT_CODEC, getEncoderSchema } from "./encoders";
 import { FILTERS_BY_ID, defaultParams } from "./filters";
 import { filterDefOf } from "./generic";
@@ -56,7 +58,8 @@ export function streamHint(s: StreamInfo): string {
 }
 
 function inputPads(d: InputNodeData): NodePads {
-  const outputs: PadDef[] = [];
+  // always there, also before a probe, so selector wires survive a new file
+  const outputs: PadDef[] = [{ id: STREAMS_PAD, label: "streams", hint: "for selectors", type: { domain: "streams", media: "any" } }];
   const streams = d.probe?.streams ?? [];
   for (const s of streams) {
     const media = s.codec_type;
@@ -88,6 +91,7 @@ const GROUP_TITLES: Record<InputPadGroupId, string> = {
 /** Which collapsible group an Input pad belongs to; undefined = always visible. */
 export function inputPadGroup(pad: PadDef): InputPadGroupId | undefined {
   const { domain, media } = pad.type;
+  if (domain === "streams") return undefined;
   if (media === "subtitle") return "subtitles";
   if (media === "video" || media === "audio") return domain === "packets" ? "packets" : undefined;
   return "other";
@@ -140,6 +144,13 @@ export function getPads(node: GNode): NodePads {
         inputs: d.slots.map((s, i) => ({ id: s.id, label: `stream ${i}`, type: { domain: "packets", media: "any" } })),
         outputs: [],
       };
+    case "selector": {
+      const outputs: PadDef[] = [
+        { id: SELECTOR_FRAMES, label: "frames", type: { domain: "frames", media: d.media } },
+        { id: SELECTOR_PACKETS, label: "packets", icon: "packets", hint: "copy", type: { domain: "packets", media: d.media } },
+      ];
+      return { inputs: [{ id: SELECTOR_IN, label: "streams", type: { domain: "streams", media: "any" } }], outputs };
+    }
     case "preview":
       return { inputs: [{ id: PREVIEW_PAD, label: "frames", type: { domain: "frames", media: "video" } }], outputs: [] };
     case "hdr10plus":
@@ -162,10 +173,10 @@ export const PREVIEW_PAD = "in";
  */
 export function hdr10plusCopySource(g: { nodes: GNode[]; edges: GEdge[] }, nodeId: string): { inputId: string; streamIndex: number } | undefined {
   const e = g.edges.find((x) => x.target === nodeId && x.targetHandle === HDR10PLUS_IN);
-  const src = e && g.nodes.find((x) => x.id === e.source);
-  if (src?.data.kind !== "input") return undefined;
-  const p = parseInputPad(e!.sourceHandle ?? "");
-  return p?.domain === "packets" ? { inputId: src.id, streamIndex: p.streamIndex } : undefined;
+  const src = e && throughSelector(g, e.source, e.sourceHandle ?? "");
+  if (src?.node.data.kind !== "input") return undefined;
+  const p = parseInputPad(src.handle);
+  return p?.domain === "packets" ? { inputId: src.node.id, streamIndex: p.streamIndex } : undefined;
 }
 
 /** HDR10+ node pads: encoded video in and out, and the frames that are measured. */
@@ -177,11 +188,21 @@ export const HDR10PLUS_OUT = "out";
  * What feeds an Output slot through `e`: the encoder or Input behind it, looking through an
  * HDR10+ node (which passes its packets on).
  */
-export function slotSource(g: { nodes: GNode[]; edges: GEdge[] }, e: GEdge): { node?: GNode; edge: GEdge; hdr10plus?: string } {
+export function slotSource(g: { nodes: GNode[]; edges: GEdge[] }, e: GEdge): { node?: GNode; edge: GEdge; hdr10plus?: string; selector?: string } {
   const n = g.nodes.find((x) => x.id === e.source);
+  if (n?.data.kind === "selector") return { ...selected(g, e), selector: n.id };
   if (n?.data.kind !== "hdr10plus") return { node: n, edge: e };
   const up = g.edges.find((x) => x.target === n.id && x.targetHandle === HDR10PLUS_IN);
-  return { node: up && g.nodes.find((x) => x.id === up.source), edge: up ?? e, hdr10plus: n.id };
+  if (!up) return { node: undefined, edge: e, hdr10plus: n.id };
+  const upNode = g.nodes.find((x) => x.id === up.source);
+  if (upNode?.data.kind === "selector") return { ...selected(g, up), hdr10plus: n.id, selector: upNode.id };
+  return { node: upNode, edge: up, hdr10plus: n.id };
+}
+
+/** A selector wire seen as a wire from the Input stream it picked (node undefined: no pick). */
+function selected(g: { nodes: GNode[]; edges: GEdge[] }, e: GEdge): { node?: GNode; edge: GEdge } {
+  const t = throughSelector(g, e.source, e.sourceHandle ?? "");
+  return t ? { node: t.node, edge: { ...e, source: t.node.id, sourceHandle: t.handle } } : { node: undefined, edge: e };
 }
 
 export function findPad(node: GNode | undefined, padId: string | null | undefined, side: "source" | "target"): PadDef | undefined {
@@ -201,7 +222,7 @@ export function nodeMedia(d: NodeData): Media | undefined {
     const m = filterDefOf(d)?.media;
     return m === "av" ? undefined : m;
   }
-  if (d.kind === "encoder" || d.kind === "encparams") return d.media;
+  if (d.kind === "encoder" || d.kind === "encparams" || d.kind === "selector") return d.media;
   if (d.kind === "preview" || d.kind === "hdr10plus") return "video";
   return undefined;
 }
@@ -218,6 +239,8 @@ export function nodeTitle(d: NodeData): string {
       return `${d.media[0].toUpperCase()}${d.media.slice(1)} Encoder Parameters`;
     case "muxer":
       return "Output";
+    case "selector":
+      return `${d.media[0].toUpperCase()}${d.media.slice(1)} Selector`;
     case "preview":
       return "Preview";
     case "hdr10plus":
@@ -258,6 +281,23 @@ export function newMuxerData(path = ""): MuxerNodeData {
     metadata: [],
     slots: [{ id: "s0", language: "", title: "", disposition: "", tag: "" }],
     nextSlot: 1,
+  };
+}
+
+/** A Stream Selector with defaults that fit its media. */
+export function newSelectorData(media: EncoderMedia): SelectorNodeData {
+  return {
+    kind: "selector",
+    media,
+    languages: "",
+    minChannels: 0,
+    targetChannels: 0,
+    skipCommentary: media === "audio",
+    excludeTitle: "",
+    forced: "skip",
+    hearingImpaired: "any",
+    nth: 0,
+    required: media === "video",
   };
 }
 
