@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import * as ipc from "../ipc/ffmpeg";
 import type { ProbeResult, StreamInfo } from "../model/types";
 import { newId, useGraph } from "../store/graph";
+import { readStored, storageKey } from "../store/storage";
 import {
   audioStreams,
   buildRecodeGraph,
@@ -19,7 +20,31 @@ import {
 
 type Step = "file" | "video" | "audio" | "subtitles";
 const STEP_LABEL: Record<Step, string> = { file: "Files", video: "Video", audio: "Audio", subtitles: "Subtitles" };
-const REUSABLE = "Reusable: pick streams by rules (language, channels), so the graph works with other files";
+const REUSABLE = "Reusable: Insert selector node(s) so the graph works with other files";
+
+// The Reusable checkboxes come back as they were last used (off the first time).
+type StreamKind = "video" | "audio" | "subtitles";
+type ReusableChoice = Record<StreamKind, boolean>;
+const REUSABLE_KEY = storageKey("wizard.reusable");
+function storedReusable(): ReusableChoice {
+  try {
+    const v = JSON.parse(readStored(REUSABLE_KEY) ?? "{}") ?? {};
+    return { video: v.video === true, audio: v.audio === true, subtitles: v.subtitles === true };
+  } catch {
+    return { video: false, audio: false, subtitles: false };
+  }
+}
+function storeReusable(k: StreamKind, on: boolean) {
+  try {
+    localStorage.setItem(REUSABLE_KEY, JSON.stringify({ ...storedReusable(), [k]: on }));
+  } catch {
+    // storage unavailable: the choice is just not remembered
+  }
+}
+function withStoredReusable(c: WizardChoices): WizardChoices {
+  const r = storedReusable();
+  return { ...c, video: { ...c.video, reusable: r.video }, audio: { ...c.audio, reusable: r.audio }, subtitles: { ...c.subtitles, reusable: r.subtitles } };
+}
 
 const lang = (s: StreamInfo) => s.tags?.language;
 const title = (s: StreamInfo) => s.tags?.title;
@@ -66,7 +91,7 @@ export function WizardDialog({ onClose, onCreate }: { onClose: () => void; onCre
     try {
       const r = await ipc.probeFile(p.trim(), settings);
       setProbe(r);
-      setC(defaultChoices({ path: p.trim(), probe: r }, caps));
+      setC(withStoredReusable(defaultChoices({ path: p.trim(), probe: r }, caps)));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -75,7 +100,10 @@ export function WizardDialog({ onClose, onCreate }: { onClose: () => void; onCre
   };
 
   const set = <K extends "video" | "audio" | "subtitles">(k: K, patch: Partial<WizardChoices[K]>) => setC((x) => (x ? { ...x, [k]: { ...x[k], ...patch } } : x));
-  type StreamKind = "video" | "audio" | "subtitles";
+  const setReusable = (k: StreamKind, on: boolean) => {
+    storeReusable(k, on);
+    set(k, { reusable: on });
+  };
   const setStreams = (k: StreamKind, streams: number[]) => setC((x) => (x ? { ...x, [k]: { ...x[k], streams: [...streams].sort((a, b) => a - b) } } : x));
   const toggleStream = (k: StreamKind, index: number, on: boolean) =>
     c && setStreams(k, on ? [...c[k].streams, index] : c[k].streams.filter((i) => i !== index));
@@ -139,7 +167,7 @@ export function WizardDialog({ onClose, onCreate }: { onClose: () => void; onCre
           {step === "video" && probe && c && (
             <>
               <Streams list={videoStreams(probe)} chosen={c.video.streams} onToggle={(i, on) => toggleStream("video", i, on)} onSet={(s) => setStreams("video", s)} />
-              <Toggle label={REUSABLE} checked={c.video.reusable} onChange={(v) => set("video", { reusable: v })} />
+              <Toggle label={REUSABLE} checked={c.video.reusable} onChange={(v) => setReusable("video", v)} />
               <Toggle label="GPU (NVIDIA decode, Scale (CUDA), nvenc)" disabled={!hasNvenc(caps)} hint={hasNvenc(caps) ? undefined : "This ffmpeg build has no nvenc encoder."} checked={c.video.gpu} onChange={(gpu) => {
                 const list = codecChoices("video", caps, gpu).map((x) => x.value);
                 set("video", { gpu, codec: gpu ? (list.includes("hevc_nvenc") ? "hevc_nvenc" : (list[0] ?? COPY)) : c.video.codec === COPY ? COPY : defaultChoices({ path, probe }, caps).video.codec });
@@ -170,7 +198,7 @@ export function WizardDialog({ onClose, onCreate }: { onClose: () => void; onCre
           {step === "audio" && probe && c && (
             <>
               <Streams list={audioStreams(probe)} chosen={c.audio.streams} onToggle={(i, on) => toggleStream("audio", i, on)} onSet={(s) => setStreams("audio", s)} />
-              <Toggle label={REUSABLE} checked={c.audio.reusable} onChange={(v) => set("audio", { reusable: v })} />
+              <Toggle label={REUSABLE} checked={c.audio.reusable} onChange={(v) => setReusable("audio", v)} />
               <label className="field">
                 <span className="field-label">Audio codec</span>
                 <span className="field-control">
@@ -194,7 +222,7 @@ export function WizardDialog({ onClose, onCreate }: { onClose: () => void; onCre
           {step === "subtitles" && probe && c && (
             <>
               <Streams list={subtitleStreams(probe)} chosen={c.subtitles.streams} onToggle={(i, on) => toggleStream("subtitles", i, on)} onSet={(s) => setStreams("subtitles", s)} />
-              <Toggle label={REUSABLE} checked={c.subtitles.reusable} onChange={(v) => set("subtitles", { reusable: v })} />
+              <Toggle label={REUSABLE} checked={c.subtitles.reusable} onChange={(v) => setReusable("subtitles", v)} />
               {c.subtitles.streams.length > 0 && needsMovText(c.output) && (
                 <p className="muted small">
                   MP4 only takes mov_text subtitles: text subtitles are converted
