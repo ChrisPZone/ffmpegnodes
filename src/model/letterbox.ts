@@ -32,6 +32,24 @@ export function letterboxSource(g: Graph, nodeId: string): LetterboxSource | und
   return undefined;
 }
 
+/**
+ * The Input path to detect bars on by itself, or "" for none: once when first connected to a
+ * probed video stream (no values yet), and again when the Input's file changed since the last
+ * detection. Waits until the new file is probed.
+ */
+export function letterboxAutoDetectPath(g: Graph, node: GNode<FilterNodeData>): string {
+  const d = node.data;
+  if (d.defId !== LETTERBOX_ID || d.letterbox?.running) return "";
+  const src = letterboxSource(g, node.id);
+  const inp = src?.input.data;
+  const path = inp?.path.trim() ?? "";
+  if (!inp || !path || !src?.stream?.height || inp.probing) return "";
+  // older projects have no probedPath: their probe belongs to the path
+  if (inp.probedPath !== undefined && inp.probedPath !== path) return "";
+  if (!d.letterbox) return n(d.params.top, 0) || n(d.params.bottom, 0) ? "" : path;
+  return d.letterbox.path && d.letterbox.path !== path ? path : "";
+}
+
 const n = (v: unknown, d: number) => (Number.isFinite(Number(v)) ? Number(v) : d);
 
 export function letterboxOptions(p: ParamValues): LetterboxOptions {

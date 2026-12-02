@@ -125,6 +125,8 @@ export interface InputNodeData {
   kind: "input";
   path: string;
   probe?: ProbeResult;
+  /** The path `probe` was read from; differs from `path` until a new probe arrives. */
+  probedPath?: string;
   probeError?: string;
   probing?: boolean;
   options: InputOptions;

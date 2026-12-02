@@ -308,7 +308,7 @@ export const useGraph = create<State>((set, get) => ({
     get().updateData(id, { probing: true, probeError: undefined } as Partial<InputNodeData>);
     try {
       const probe = await ipc.probeFile(path, get().settings, inputDemuxArgs(node.data.options, path));
-      get().updateData(id, (d) => (d.kind === "input" && d.path.trim() === path ? { ...d, probe, probing: false, probeError: undefined } : d));
+      get().updateData(id, (d) => (d.kind === "input" && d.path.trim() === path ? { ...d, probe, probedPath: path, probing: false, probeError: undefined } : d));
     } catch (e) {
       get().updateData(id, (d) => (d.kind === "input" && d.path.trim() === path ? { ...d, probe: undefined, probing: false, probeError: String(e) } : d));
     }

@@ -13,7 +13,7 @@ import { findPad, getPads, groupInputPads, HDR10PLUS_FRAMES, hdr10plusCopySource
 import { changedEncoderParams, getEncoderSchema, withDefaults } from "../defs/encoders";
 import { defaultParams } from "../defs/filters";
 import { filterDefOf } from "../defs/generic";
-import { letterboxSource, LETTERBOX_ID } from "../../model/letterbox";
+import { letterboxAutoDetectPath, LETTERBOX_ID } from "../../model/letterbox";
 import { Toggle } from "../../inspector/widgets";
 import type { GEdge, GNode } from "../../model/types";
 import { NodeShell, PadGroup, PadRow } from "./NodeShell";
@@ -102,15 +102,13 @@ function FilterNode({ id, data, selected }: NodeProps<AppNode>) {
   useEffect(() => {
     if (needsHelp) void loadFilterHelp(id);
   }, [needsHelp, id, loadFilterHelp]);
-  // Remove letterbox: detect once by itself when first connected to a probed video stream
+  // Remove letterbox: detect by itself when first connected and when the Input's file changes
   const isLb = d.defId === LETTERBOX_ID;
-  const lbReady = useGraph(
-    (s) => isLb && !d.letterbox && !d.params.top && !d.params.bottom && !!letterboxSource({ nodes: s.nodes as GNode[], edges: s.edges }, id)?.stream?.height,
-  );
+  const lbPath = useGraph((s) => (isLb ? letterboxAutoDetectPath({ nodes: s.nodes as GNode[], edges: s.edges }, { id, position: { x: 0, y: 0 }, data: d }) : ""));
   const detectLetterbox = useGraph((s) => s.detectLetterbox);
   useEffect(() => {
-    if (lbReady) void detectLetterbox(id);
-  }, [lbReady, id, detectLetterbox]);
+    if (lbPath) void detectLetterbox(id);
+  }, [lbPath, id, detectLetterbox]);
   const visible = (p: NonNullable<typeof def>["params"][number]) => !p.visibleIf || p.visibleIf({ ...defaultParams(def!.params), ...d.params });
   // generic nodes show every option that differs from ffmpeg's defaults (all of them, so screenshots show the whole setup)
   const face = d.generic

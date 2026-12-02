@@ -3,8 +3,8 @@ import { newFilterData, newInputData } from "../nodes/defs";
 import { FILTERS_BY_ID } from "../nodes/defs/filters";
 import { filterText } from "../serializer/filtergraph";
 import { negotiate } from "../validation/negotiate";
-import { letterboxDiagnostics, letterboxOptions, letterboxSource } from "./letterbox";
-import type { FilterNodeData, GEdge, GNode, ProbeResult } from "./types";
+import { letterboxAutoDetectPath, letterboxDiagnostics, letterboxOptions, letterboxSource } from "./letterbox";
+import type { FilterNodeData, GEdge, GNode, InputNodeData, ProbeResult } from "./types";
 import { encoder, pushNode } from "../test/fixtures";
 
 const def = FILTERS_BY_ID.letterbox;
@@ -72,5 +72,35 @@ describe("Remove letterbox node", () => {
     expect(diags(graph({ top: 140, bottom: 140 }, ok, true))[0].message).toMatch(/1080-line frames, but this node receives 720/);
     expect(diags(graph({ top: 600, bottom: 600 }, ok)).some((d) => d.severity === "error")).toBe(true);
     expect(diags(graph({ top: 141, bottom: 140 }, ok))[0].message).toMatch(/even/);
+  });
+});
+
+describe("Remove letterbox: automatic detection", () => {
+  const auto = (g: ReturnType<typeof graph>) => letterboxAutoDetectPath(g, g.nodes.find((n) => n.id === "lb") as GNode<FilterNodeData>);
+  const setInput = (g: ReturnType<typeof graph>, patch: Partial<InputNodeData>) => {
+    const n = g.nodes.find((x) => x.id === "in")!;
+    n.data = { ...(n.data as InputNodeData), ...patch };
+  };
+  const detected = { path: "C:/v/movie.mkv", height: 1080, usable: 9, sampled: 9 };
+
+  it("detects once when first connected to a probed stream", () => {
+    expect(auto(graph())).toBe("C:/v/movie.mkv");
+    expect(auto(graph({ top: 140, bottom: 140 }))).toBe("");
+    expect(auto(graph({ top: 140, bottom: 140 }, { letterbox: detected }))).toBe("");
+  });
+
+  it("detects again when the Input's file changed, once the new file is probed", () => {
+    const g = graph({ top: 140, bottom: 140 }, { letterbox: detected });
+    setInput(g, { path: "C:/v/other.mkv", probedPath: "C:/v/movie.mkv" });
+    expect(auto(g)).toBe("");
+    setInput(g, { probing: true });
+    expect(auto(g)).toBe("");
+    setInput(g, { probing: false, probedPath: "C:/v/other.mkv" });
+    expect(auto(g)).toBe("C:/v/other.mkv");
+  });
+
+  it("waits while a detection runs and leaves failed ones alone", () => {
+    expect(auto(graph({}, { letterbox: { ...detected, path: "C:/v/old.mkv", running: true } }))).toBe("");
+    expect(auto(graph({}, { letterbox: { error: "boom" } }))).toBe("");
   });
 });
