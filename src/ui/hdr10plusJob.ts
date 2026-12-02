@@ -42,6 +42,12 @@ export interface Hdr10PlusJobCtx {
 
 const base = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
+/** Shortens a long name in the middle, so its start and end (prefix, suffix, extension) stay visible. */
+export function middleEllipsis(s: string, head = 10, tail = 10): string {
+  const chars = [...s];
+  return chars.length <= head + tail + 1 ? s : `${chars.slice(0, head).join("")}…${chars.slice(-tail).join("")}`;
+}
+
 /** The rows shown in the job popup, before anything ran. */
 export function hdr10plusSteps(plan: Hdr10PlusPlan, label: (nodeId: string) => string): JobStep[] {
   const steps: JobStep[] = [];
@@ -53,7 +59,7 @@ export function hdr10plusSteps(plan: Hdr10PlusPlan, label: (nodeId: string) => s
     steps.push({ key: `analyse:${a.nodeId}`, label: `Measure HDR10+${who}`, state: "waiting" });
   }
   steps.push({ key: "encode", label: "Encode", state: "waiting" });
-  for (const o of plan.outputs) steps.push({ key: `write:${o.muxerId}`, label: `Add HDR10+ → ${base(o.finalPath)}`, state: "waiting" });
+  for (const o of plan.outputs) steps.push({ key: `write:${o.muxerId}`, label: `Add HDR10+ → ${middleEllipsis(base(o.finalPath))}`, title: o.finalPath, state: "waiting" });
   return steps;
 }
 

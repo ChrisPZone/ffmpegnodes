@@ -5,7 +5,7 @@ import { encoder, pushNode } from "../test/fixtures";
 import { serialize } from "../serializer";
 import { hdr10plusPlan } from "../serializer/hdr10plus";
 import type { JobStep } from "../store/graph";
-import { hdr10plusSteps, runHdr10PlusJob, type StepIpc } from "./hdr10plusJob";
+import { hdr10plusSteps, middleEllipsis, runHdr10PlusJob, type StepIpc } from "./hdr10plusJob";
 
 const PROBE: ProbeResult = {
   format: { duration: "10" },
@@ -175,5 +175,15 @@ describe("runHdr10PlusJob", () => {
     expect(await r.p).toBe("failed");
     expect(r.steps().find((s) => s.key === "write:mux")?.state).toBe("failed");
     expect(f.calls[f.calls.length - 1]).toBe("rm 4");
+  });
+});
+
+describe("middleEllipsis", () => {
+  it("keeps the first and last 10 characters of a long name", () => {
+    expect(middleEllipsis("Harry Potter 1 and the Philosopher's Stone UHDBD HDR10+.mkv")).toBe("Harry Pott…HDR10+.mkv");
+  });
+  it("leaves short names alone", () => {
+    expect(middleEllipsis("short name.mkv")).toBe("short name.mkv");
+    expect(middleEllipsis("a".repeat(21))).toBe("a".repeat(21));
   });
 });

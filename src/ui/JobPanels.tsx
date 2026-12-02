@@ -133,7 +133,7 @@ function JobPanel({ job: j }: { job: JobState }) {
             {j.steps.map((s) => (
               <div key={s.key} className={`job-step ${s.state}`}>
                 <span className={`job-dot ${STEP_DOT[s.state]}`} />
-                <span className="job-step-label">{s.label}</span>
+                <span className="job-step-label" title={s.title}>{s.label}</span>
                 <span className="job-step-detail" title={s.detail}>
                   {s.detail ?? ""}
                 </span>

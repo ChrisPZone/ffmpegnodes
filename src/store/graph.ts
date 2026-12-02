@@ -22,6 +22,8 @@ export type AppNode = Node<NodeData>;
 export interface JobStep {
   key: string;
   label: string;
+  /** Tooltip of the label (e.g. the full path a shortened label names). */
+  title?: string;
   state: "waiting" | "running" | "done" | "failed" | "cancelled";
   /** 0..1; undefined when unknown */
   progress?: number;

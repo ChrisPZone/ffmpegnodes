@@ -486,7 +486,7 @@ button.copy {
   &.waiting { color: var(--muted); }
   &.failed .job-step-detail { color: #ffb3b3; }
 }
-.job-step-label { white-space: nowrap; }
+.job-step-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .job-step-detail { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .job-step-state { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 11px; }
 
