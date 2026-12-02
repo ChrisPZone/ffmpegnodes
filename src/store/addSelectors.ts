@@ -1,6 +1,6 @@
 // "Use selectors" on an Input: every stream wired from it goes through a Stream Selector whose
 // rules pick that same stream today, so the graph keeps working with another file.
-import type { EncoderMedia, GEdge, GNode, InputNodeData, StreamInfo } from "../model/types";
+import type { EncoderMedia, GEdge, GNode, InputNodeData, SelectorNodeData, StreamInfo } from "../model/types";
 import { rankStreams, SELECTOR_FRAMES, SELECTOR_IN, SELECTOR_PACKETS, selectorFor, STREAMS_PAD } from "../model/selectors";
 import { newSelectorData, parseInputPad } from "../nodes/defs";
 
@@ -47,9 +47,18 @@ export function insertSelectors(
   const all = input.data.probe!.streams;
   const added: GNode[] = [];
   const bySelector = new Map<number, string>();
+  const rulesOf = (d: SelectorNodeData) => JSON.stringify({ ...d, nth: 0 });
+  const wired = new Set(streams.map((s) => s.index));
   streams.forEach((s, i) => {
     const data = selectorFor(s, newSelectorData(s.codec_type as EncoderMedia));
-    data.nth = Math.max(0, rankStreams(data, all).indexOf(s));
+    const ranked = rankStreams(data, all);
+    const at = Math.max(0, ranked.indexOf(s));
+    // Audio picks the best match of its rules (an existing 5.1 beats a wired 7.1.4); only streams wired
+    // next to it with the same rules push it to 2nd best. Video and subtitles pick exactly the wired stream.
+    data.nth =
+      s.codec_type === "audio"
+        ? ranked.slice(0, at).filter((o) => wired.has(o.index) && rulesOf(selectorFor(o, newSelectorData("audio"))) === rulesOf(data)).length
+        : at;
     const id = newId("selector");
     bySelector.set(s.index, id);
     added.push({ id, position: place(s, i), data });

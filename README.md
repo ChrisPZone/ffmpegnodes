@@ -10,6 +10,7 @@
 Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single ffmpeg command from the graph, checks it for problems, and runs it with live progress.
 
 - Multiple inputs and outputs, stream copy, per-stream language, title and disposition
+- Stream Selectors: pick streams by rule (language, channels, forced/SDH …), so one graph works for many source files
 - 500+ filter nodes: a curated set with friendly settings, plus every filter in your ffmpeg build
 - Encoder presets: x264, x265, SVT-AV1, VP9, ProRes and NVIDIA NVENC (H.264, HEVC, AV1); AAC, Opus, MP3, AC-3/E-AC-3, FLAC, ALAC and PCM
 - One parameters node can feed many encoders, e.g. five audio tracks with the same settings
@@ -24,6 +25,7 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
 - Parallel jobs, each with progress, speed, time left and GPU/CPU per stage
 - Quick-add, duplicate, save/load with autosave
 - Installers for Windows, macOS and Linux, with in-app updates
+- Built with Tauri 2 (Rust) and React
 
 ♥️ Support this project: https://ko-fi.com/chrispzone ♥️
 
@@ -43,7 +45,7 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
 |:---:|
 | *Multiple Parallel Jobs* |
 
-Built with Tauri 2 (Rust) and React.
+
 
 ## Concepts
 
@@ -52,6 +54,7 @@ Built with Tauri 2 (Rust) and React.
 | **frames** | round | Decoded media. Filters take frames in and put frames out; encoders take them in. |
 | **packets** | diamond, plus a ⬡ icon on the Input | Encoded media. Encoders put packets out and the Output takes them in. Wiring an Input's packet pad straight to the Output is a stream copy (`-c copy`). |
 | **parameters** | small upright rectangle | Encoder settings, sent from an Encoder Parameters node into the top pad of one or more encoders. |
+| **streams** | dotted wire | All streams of an Input, sent from its *streams* pad into Stream Selectors. |
 
 - **Colours:** video is yellow, audio is red and subtitles are blue. Parameter pads and wires use a darker shade of their media colour.
 - **Connections:** a connection is only allowed when the domain and the media type match.
@@ -62,6 +65,11 @@ Built with Tauri 2 (Rust) and React.
   - **Input file:** probed with ffprobe. It has one frames pad and one packets pad per stream, labelled with codec, size or channels, and language.
     - **Image sequences:** pick one numbered image (e.g. `shot_1001.exr`) and choose "Use sequence". The pattern (`shot_%04d.exr`), first and last frame and any missing frames are found in its folder. Frame rate, start number, pattern type and loop are set on the Input and also passed to ffprobe.
     - **EXR layers:** for a multi-layer EXR, pick the layer to read (e.g. `diffuse`, `specular`) from the list of layers in the file.
+  - **Stream Selectors (video / audio / subtitle):** pick one stream of an Input by rule instead of by its number, so a graph keeps working when you swap the source file. Wire the Input's *streams* pad into a selector and use its *frames* or *packets* pad like an Input stream.
+    - **Rules:** languages in order of preference (e.g. `eng, ger`), min. channels, a preferred layout (stereo, 5.1, 7.1), skip commentary, forced and SDH subtitles, skip titles matching a pattern, and "best" / "2nd best" ….
+    - **Best match:** language order first, then resolution for video; for audio the channel layout, then codec (lossless > DTS > E-AC-3 > AC-3 > others) and bitrate; for subtitles the default flag and text before image subtitles. The Inspector lists the matching streams in this order and marks the one picked.
+    - **No match:** a required selector shows an error. Otherwise the stream and the nodes that only it feeds are left out of the command and dimmed.
+    - **Use selectors:** right-click an Input to put every wired stream behind a selector. Video and subtitle selectors pick the same stream. Audio selectors ask for the layout you encode to: a 5.1 or bigger stream becomes "min. 6 channels, prefer 5.1", so an existing 5.1 in the same language is picked over a 7.1.4.
   - **Filters:**
     - A curated set with friendly settings: scale, crop, deinterlace, denoise, loudness, downmix, and more.
     - Every other filter in your ffmpeg build, under "All ffmpeg filters". Their options are read from `ffmpeg -h filter=…`.
@@ -85,12 +93,12 @@ Built with Tauri 2 (Rust) and React.
   - Problems appear in the *Problems* tab.
   - One-click fixes, e.g. "Use yuv420p10le" or "Decode with cuda". Fixes for encoder settings change the parameters node.
 - **Recode wizard** (*Wizard…* in the toolbar):
-  1. Pick a file.
+  1. Pick the input file and the output file.
   2. Choose video streams, filters, codec and GPU.
   3. Choose audio streams, filters and codec.
-  4. Choose subtitles and the output file.
+  4. Choose subtitle streams.
 
-  The wizard then builds the complete, wired graph in tidy columns: Input → filters → parameters → encoders → Output.
+  The stream lists have All / None / Invert. *Reusable* on each step puts the streams behind Stream Selectors, so the graph also works with other files; the wizard remembers this choice. It then builds the complete, wired graph in tidy columns: Input → (selectors →) filters → parameters → encoders → Output.
 - **Editing:**
   - **Quick-add:** press Tab or double-click the canvas, or drop a wire on empty space to add a node that is already connected.
   - **Duplicate:** Ctrl+D copies the selected nodes with their settings. Ctrl+Shift+D also copies their incoming wires.
@@ -161,7 +169,7 @@ cd src-tauri && cargo test
 |---|---|
 | `src/serializer/` | graph → ffmpeg argv: filtergraph building, split insertion, chain joining, escaping, shell quoting |
 | `src/validation/` | connection rules, format negotiation along wires, codec/container compatibility, diagnostics and quick fixes |
-| `src/model/` | shared types; encoder-parameter resolution, GPU residency, letterbox helpers |
+| `src/model/` | shared types; encoder-parameter resolution, stream selectors, GPU residency, letterbox helpers |
 | `src/nodes/defs/` | pads per node, curated filter definitions, encoder schemas, generic filters from `ffmpeg -h` |
 | `src/docs/` | ffmpeg docs for the help popups: parser for FFmpeg's texinfo docs, the bundled `filterDocs.json` and `optionDocs.json`, and lookups |
 | `scripts/` | `gen-docs.ts` (regenerates the bundled docs), `release-prep.mjs`, `check-filter-docs.mjs` |

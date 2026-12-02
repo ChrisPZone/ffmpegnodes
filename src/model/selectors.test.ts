@@ -203,14 +203,19 @@ describe("resolveSelectors", () => {
 });
 
 describe("insertSelectors", () => {
-  it("routes wired streams through selectors that pick the same streams", () => {
+  it("routes wired streams through selectors; audio picks the best match of its rules", () => {
     const nodes: GNode[] = [];
     const edges: GEdge[] = [];
     pushNode(nodes, edges, "in", { ...newInputData("in.mkv"), probe: MOVIE });
     pushNode(nodes, edges, "aenc", encoder("audio", "aac"));
     pushNode(nodes, edges, "out", newMuxerData("out.mkv"));
     edges.push({ id: "a", source: "in", sourceHandle: "f7", target: "aenc", targetHandle: "in" });
-    edges.push({ id: "b", source: "in", sourceHandle: "p4", target: "out", targetHandle: "s0" });
+    const mux = nodes.find((n) => n.id === "out")!;
+    for (const [id, src, pad] of [["b", "in", "p4"], ["c", "aenc", "out"]]) {
+      const d = mux.data as ReturnType<typeof newMuxerData>;
+      edges.push({ id, source: src, sourceHandle: pad, target: "out", targetHandle: d.slots[d.slots.length - 1].id });
+      mux.data = normalizeMuxerSlots(d, "out", edges) ?? d;
+    }
     const before = serialize({ nodes, edges }).args;
     let k = 0;
     const r = insertSelectors(nodes, edges, "in", (kind) => `${kind}${k++}`);
@@ -219,8 +224,51 @@ describe("insertSelectors", () => {
     const data = (id: string) => r.nodes.find((n) => n.id === id)!.data as SelectorNodeData;
     // #4 is commentary: wired on purpose, so commentary stays pickable; preferring 5.1 puts it first
     expect(data("selector0")).toMatchObject({ languages: "eng", minChannels: 6, targetChannels: 6, skipCommentary: false, nth: 0 });
-    // #7 is the second-best German 5.1
-    expect(data("selector1")).toMatchObject({ languages: "ger", minChannels: 6, targetChannels: 6, nth: 1 });
-    expect(serialize({ nodes: r.nodes, edges: r.edges }).args).toEqual(before);
+    // #7 is the second-best German 5.1 but wired alone: the selector picks the best one, #6 (0:a:4)
+    expect(data("selector1")).toMatchObject({ languages: "ger", minChannels: 6, targetChannels: 6, nth: 0 });
+    const after = serialize({ nodes: r.nodes, edges: r.edges }).args.join(" ");
+    expect(before.join(" ")).toContain("-map 0:a:5");
+    expect(after).toContain("-map 0:a:4");
+    expect(after).toContain("-map 0:a:2"); // the copied commentary stays
+  });
+
+  // like a Blu-ray remux: lossless 7.1.4 and a lossy 5.1 core in English
+  const REMUX: ProbeResult = {
+    format: { duration: "100", format_name: "matroska,webm" },
+    streams: [
+      { index: 0, codec_type: "video", codec_name: "hevc", width: 3840, height: 2160 },
+      { index: 1, codec_type: "audio", codec_name: "truehd", channels: 12, channel_layout: "7.1.4", tags: { language: "eng" }, disposition: { default: 1 } },
+      { index: 2, codec_type: "audio", codec_name: "ac3", channels: 6, channel_layout: "5.1(side)", tags: { language: "eng" } },
+      { index: 3, codec_type: "audio", codec_name: "aac", channels: 2, channel_layout: "stereo", tags: { language: "eng" } },
+    ],
+  };
+  const remuxGraph = (pads: string[]) => {
+    const nodes: GNode[] = [];
+    const edges: GEdge[] = [];
+    pushNode(nodes, edges, "in", { ...newInputData("in.mkv"), probe: REMUX });
+    pushNode(nodes, edges, "out", newMuxerData("out.mkv"));
+    const mux = nodes.find((n) => n.id === "out")!;
+    pads.forEach((p, i) => {
+      const d = mux.data as ReturnType<typeof newMuxerData>;
+      edges.push({ id: `w${i}`, source: "in", sourceHandle: p, target: "out", targetHandle: d.slots[d.slots.length - 1].id });
+      mux.data = normalizeMuxerSlots(d, "out", edges) ?? d;
+    });
+    let k = 0;
+    const r = insertSelectors(nodes, edges, "in", (kind) => `${kind}${k++}`);
+    const sels = r.nodes.filter((n) => n.data.kind === "selector").map((n) => n.data as SelectorNodeData);
+    return { sels, before: serialize({ nodes, edges }).args.join(" "), after: serialize({ nodes: r.nodes, edges: r.edges }).args.join(" ") };
+  };
+
+  it("prefers 5.1 for a 5.1+ stream, so an existing 5.1 beats a wired 7.1.4", () => {
+    const one = remuxGraph(["p1"]);
+    expect(one.sels).toMatchObject([{ languages: "eng", minChannels: 6, targetChannels: 6, nth: 0 }]);
+    expect(one.after).toContain("-map 0:a:1"); // #2, the 5.1
+    // both wired: each keeps its stream
+    const both = remuxGraph(["p1", "p2"]);
+    expect(both.sels.map((d) => d.nth)).toEqual([1, 0]);
+    expect(both.after).toBe(both.before);
+    expect(both.after).toContain("-map 0:a:0 -c:a:0 copy -map 0:a:1 -c:a:1 copy");
+    // stereo: prefer stereo, no channel minimum
+    expect(remuxGraph(["p3"]).sels).toMatchObject([{ minChannels: 0, targetChannels: 2, nth: 0 }]);
   });
 });

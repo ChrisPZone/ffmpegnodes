@@ -290,14 +290,15 @@ export function selectorDiagnostics(g: Graph): Diagnostic[] {
   return out;
 }
 
-/** Rules that pick a given stream, for "Use selector" on an Input wire. */
+/** Rules for a selector that stands in for a given stream ("Use selectors", the wizard's Reusable option). */
 export function selectorFor(s: StreamInfo, base: SelectorNodeData): SelectorNodeData {
   const lang = s.tags?.language && s.tags.language !== "und" ? normLang(s.tags.language) : "";
   return {
     ...base,
     languages: lang,
     minChannels: s.codec_type === "audio" && (s.channels ?? 0) >= 6 ? 6 : 0,
-    targetChannels: s.codec_type === "audio" ? (s.channels ?? 0) : 0,
+    // prefer the layout the Min. channels rule asks for (5.1 for 5.1, 7.1, 7.1.4 …), so an existing 5.1 wins
+    targetChannels: s.codec_type === "audio" ? ((s.channels ?? 0) >= 6 ? 6 : (s.channels ?? 0)) : 0,
     // a commentary stream that is wired on purpose stays pickable
     skipCommentary: base.skipCommentary && !(flag(s, "comment") || flag(s, "visual_impaired") || /commentary/i.test(titleOf(s))),
     forced: s.codec_type === "subtitle" && flag(s, "forced") ? "only" : base.forced,
