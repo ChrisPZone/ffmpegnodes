@@ -1,7 +1,7 @@
 import { useConnection, type NodeProps } from "@xyflow/react";
 import { useEffect, type ReactNode } from "react";
 import { PARAMS_PAD, resolveEncoder } from "../../model/encoders";
-import type { EncoderNodeData, EncoderParamsNodeData, EncoderSettings, FilterNodeData, Hdr10PlusNodeData, InputNodeData, Media, MuxerNodeData, PadDef, PreviewNodeData, SelectorNodeData } from "../../model/types";
+import type { EncoderNodeData, EncoderParamsNodeData, EncoderSettings, FilterNodeData, Hdr10PlusNodeData, InputNodeData, Media, MuxerNodeData, PadDef, ParamDef, PreviewNodeData, SelectorNodeData } from "../../model/types";
 import { channelsName, describePick, selectorPick } from "../../model/selectors";
 import { useShallow } from "zustand/react/shallow";
 import { thumbSize } from "../../ui/imageView";
@@ -9,7 +9,7 @@ import { openPreview, renderPreview, usePreviews } from "../../ui/previews";
 import { useGraph, type AppNode } from "../../store/graph";
 import { resolveFormat } from "../../validation/compat";
 import { findPad, getPads, groupInputPads, HDR10PLUS_FRAMES, hdr10plusCopySource, nodeMedia, nodeTitle, slotSource, type InputPadGroupId } from "../defs";
-import { getEncoderSchema, withDefaults } from "../defs/encoders";
+import { changedEncoderParams, getEncoderSchema, withDefaults } from "../defs/encoders";
 import { defaultParams } from "../defs/filters";
 import { filterDefOf } from "../defs/generic";
 import { letterboxSource, LETTERBOX_ID } from "../../model/letterbox";
@@ -18,6 +18,26 @@ import type { GEdge, GNode } from "../../model/types";
 import { NodeShell, PadGroup, PadRow } from "./NodeShell";
 
 const basename = (p: string) => p.split(/[\\/]/).pop() ?? p;
+
+/** A param value as the node face shows it: file names, on/off, option labels. */
+function faceValue(p: ParamDef, value: unknown): string {
+  const v = String(value ?? p.default);
+  if (p.type === "file") return v ? basename(v) : "—";
+  if (p.type === "bool") return v === "true" ? "on" : "off";
+  return p.options?.find((o) => o.value === v)?.label ?? (v === "" ? "—" : v);
+}
+
+/** One label/value row; long values are cut off, with the whole value in the tooltip. */
+function FaceRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="face-row">
+      <span>{label}</span>
+      <b className="face-value" title={value}>
+        {value}
+      </b>
+    </div>
+  );
+}
 
 function InputNode({ id, data, selected }: NodeProps<AppNode>) {
   const d = data as InputNodeData;
@@ -91,25 +111,16 @@ function FilterNode({ id, data, selected }: NodeProps<AppNode>) {
     if (lbReady) void detectLetterbox(id);
   }, [lbReady, id, detectLetterbox]);
   const visible = (p: NonNullable<typeof def>["params"][number]) => !p.visibleIf || p.visibleIf({ ...defaultParams(def!.params), ...d.params });
-  // generic nodes show the options that differ from ffmpeg's defaults
+  // generic nodes show every option that differs from ffmpeg's defaults (all of them, so screenshots show the whole setup)
   const face = d.generic
-    ? (def?.params.filter((p) => !p.ui && d.params[p.name] !== undefined && d.params[p.name] !== p.default).slice(0, 5) ?? [])
+    ? (def?.params.filter((p) => !p.ui && d.params[p.name] !== undefined && d.params[p.name] !== p.default) ?? [])
     : (def?.params.filter((p) => p.face && visible(p)) ?? []);
-  const shown = (p: (typeof face)[number]) => {
-    const v = String(d.params[p.name] ?? p.default);
-    if (p.type === "file") return v ? basename(v) : "—";
-    if (p.type === "bool") return v === "true" ? "on" : "off";
-    return p.options?.find((o) => o.value === v)?.label ?? (v === "" ? "—" : v);
-  };
   return (
     <NodeShell id={id} title={nodeTitle(d)} subtitle={isLb ? (d.letterbox?.running ? "detecting…" : "crop") : d.generic ? (d.generic.help ? "ffmpeg filter" : d.generic.error ? "options unavailable" : "reading options…") : def?.ffName} media={nodeMedia(d)} selected={selected} inputs={pads.inputs} outputs={pads.outputs}>
       {face.length > 0 && (
         <div className="face">
           {face.map((p) => (
-            <div key={p.name} className="face-row">
-              <span>{p.label ?? p.name}</span>
-              <b>{shown(p)}</b>
-            </div>
+            <FaceRow key={p.name} label={p.label ?? p.name} value={faceValue(p, d.params[p.name])} />
           ))}
         </div>
       )}
@@ -142,15 +153,26 @@ function EncoderParamsNode({ id, data, selected }: NodeProps<AppNode>) {
   const d = data as EncoderParamsNodeData;
   const pads = getPads({ id, position: { x: 0, y: 0 }, data: d });
   const users = useGraph((s) => s.edges.filter((e) => e.source === id && e.sourceHandle === PARAMS_PAD).length);
+  // every setting that isn't the default, so a screenshot shows the whole encode
+  const changed = changedEncoderParams(getEncoderSchema(d.codec, d.media), d.params);
+  const extra = (d.extra ?? []).filter((x) => x.key.trim());
   return (
     <NodeShell id={id} title={nodeTitle(d)} media={d.media} selected={selected} inputs={pads.inputs} outputs={pads.outputs}>
       <SettingsFace
         s={d}
         extra={
-          <div className="face-row">
-            <span>used by</span>
-            <b>{users ? `${users} encoder${users > 1 ? "s" : ""}` : "—"}</b>
-          </div>
+          <>
+            {changed.map((p) => (
+              <FaceRow key={p.name} label={p.label ?? p.name} value={faceValue(p, d.params[p.name])} />
+            ))}
+            {extra.map((x, i) => (
+              <FaceRow key={`extra-${i}`} label={`-${x.key.trim().replace(/^-+/, "")}`} value={x.value === "" ? "—" : x.value} />
+            ))}
+            <div className="face-row">
+              <span>used by</span>
+              <b>{users ? `${users} encoder${users > 1 ? "s" : ""}` : "—"}</b>
+            </div>
+          </>
         }
       />
     </NodeShell>

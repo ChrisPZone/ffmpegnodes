@@ -35,6 +35,8 @@ export interface EncoderSchema {
   derived?: (p: ParamValues) => [string, string][];
   /** One-line summary for the node face. */
   summary?: (p: ParamValues) => string;
+  /** Every param `summary` reads; the parameters node doesn't list them again. */
+  summaryParams?: string[];
 }
 
 const opt = (values: string[], auto = true) => [...(auto ? [{ value: "auto", label: "auto" }] : []), ...values.map((value) => ({ value }))];
@@ -614,6 +616,7 @@ const IMAGE_ENCODERS: EncoderSchema[] = [
       { name: "pred", flag: "pred", label: "Prediction", type: "enum", default: "auto", options: opt(["none", "sub", "up", "avg", "paeth", "mixed"]) },
     ],
     summary: imageSummary,
+    summaryParams: ["pix_fmt"],
   },
   {
     codec: "tiff",
@@ -635,6 +638,7 @@ const IMAGE_ENCODERS: EncoderSchema[] = [
       },
     ],
     summary: imageSummary,
+    summaryParams: ["pix_fmt"],
   },
   {
     codec: "dpx",
@@ -644,6 +648,7 @@ const IMAGE_ENCODERS: EncoderSchema[] = [
     image: true,
     params: [imagePixFmt(["rgb24", "rgb48le", "gbrp10le", "gbrp12le", "rgba64le"], "gbrp10le: 10-bit RGB, the usual DPX for film and grading.")],
     summary: imageSummary,
+    summaryParams: ["pix_fmt"],
   },
   {
     codec: "exr",
@@ -657,6 +662,7 @@ const IMAGE_ENCODERS: EncoderSchema[] = [
       { name: "compression", flag: "compression", label: "Compression", type: "enum", default: "auto", options: [{ value: "auto", label: "auto (none)" }, { value: "rle" }, { value: "zip1" }, { value: "zip16" }], doc: false },
     ],
     summary: (p) => [p.format && p.format !== "auto" ? String(p.format) : "", imageSummary(p)].filter(Boolean).join(" · "),
+    summaryParams: ["format", "pix_fmt"],
   },
   {
     codec: "mjpeg",
@@ -669,6 +675,7 @@ const IMAGE_ENCODERS: EncoderSchema[] = [
       imagePixFmt(["yuvj420p", "yuvj444p"], "8 bits only. yuvj444p keeps full colour detail."),
     ],
     summary: (p) => `q ${p.q ?? 2}`,
+    summaryParams: ["q"],
   },
 ];
 
@@ -679,11 +686,11 @@ export const EIGHT_BIT_IMAGE_FMTS = new Set(["rgb24", "rgba", "gray", "pal8", "y
 export const DEEP_IMAGE_PIX_FMT: Record<string, string> = { png: "rgb48be", tiff: "rgb48le", dpx: "gbrp10le" };
 
 export const ENCODERS: EncoderSchema[] = [
-  { codec: "libx264", media: "video", label: "H.264 (libx264)", codecId: "h264", params: x26xParams("x264"), derived: cbrDerived, summary: rateSummary },
-  { codec: "libx265", media: "video", label: "H.265 / HEVC (libx265)", codecId: "hevc", params: x26xParams("x265"), derived: cbrDerived, summary: rateSummary },
-  { codec: "libsvtav1", media: "video", label: "AV1 (SVT-AV1)", codecId: "av1", params: SVTAV1_PARAMS, derived: svtav1Derived, summary: svtav1Summary },
-  { codec: "libvpx-vp9", media: "video", label: "VP9 (libvpx, WebM)", codecId: "vp9", params: VP9_PARAMS, derived: vp9Derived, summary: vp9Summary },
-  { codec: "prores_ks", media: "video", label: "ProRes (prores_ks, editing)", codecId: "prores", params: PRORES_PARAMS, derived: proresDerived, summary: proresSummary },
+  { codec: "libx264", media: "video", label: "H.264 (libx264)", codecId: "h264", params: x26xParams("x264"), derived: cbrDerived, summary: rateSummary, summaryParams: ["rc", "crf", "b"] },
+  { codec: "libx265", media: "video", label: "H.265 / HEVC (libx265)", codecId: "hevc", params: x26xParams("x265"), derived: cbrDerived, summary: rateSummary, summaryParams: ["rc", "crf", "b"] },
+  { codec: "libsvtav1", media: "video", label: "AV1 (SVT-AV1)", codecId: "av1", params: SVTAV1_PARAMS, derived: svtav1Derived, summary: svtav1Summary, summaryParams: ["rc", "crf", "b", "preset"] },
+  { codec: "libvpx-vp9", media: "video", label: "VP9 (libvpx, WebM)", codecId: "vp9", params: VP9_PARAMS, derived: vp9Derived, summary: vp9Summary, summaryParams: ["rc", "crf", "b", "cpu_used"] },
+  { codec: "prores_ks", media: "video", label: "ProRes (prores_ks, editing)", codecId: "prores", params: PRORES_PARAMS, derived: proresDerived, summary: proresSummary, summaryParams: ["profile"] },
   ...(["h264", "hevc", "av1"] as const).map(
     (kind): EncoderSchema => ({
       codec: `${kind}_nvenc`,
@@ -694,6 +701,7 @@ export const ENCODERS: EncoderSchema[] = [
       params: nvencParams(kind),
       derived: nvencDerived,
       summary: nvencSummary,
+      summaryParams: ["nv_rc", "cq", "qp", "b", "preset"],
     }),
   ),
   {
@@ -706,6 +714,7 @@ export const ENCODERS: EncoderSchema[] = [
       { name: "profile", flag: "profile", label: "Profile", type: "enum", default: "auto", options: opt(["aac_low", "mpeg2_aac_low", "aac_ltp"]) },
     ],
     summary: (p) => String(p.b),
+    summaryParams: ["b"],
   },
   {
     codec: "libfdk_aac",
@@ -717,6 +726,7 @@ export const ENCODERS: EncoderSchema[] = [
       { name: "profile", flag: "profile", label: "Profile", type: "enum", default: "auto", options: opt(["aac_low", "aac_he", "aac_he_v2", "aac_ld", "aac_eld"]) },
     ],
     summary: (p) => String(p.b),
+    summaryParams: ["b"],
   },
   {
     codec: "libopus",
@@ -730,6 +740,7 @@ export const ENCODERS: EncoderSchema[] = [
       { name: "compression_level", flag: "compression_level", label: "Compression level", type: "int", default: 10, min: 0, max: 10 },
     ],
     summary: (p) => String(p.b),
+    summaryParams: ["b"],
   },
   {
     codec: "ac3",
@@ -738,6 +749,7 @@ export const ENCODERS: EncoderSchema[] = [
     codecId: "ac3",
     params: dolbyParams("448k", ["96k", "128k", "192k", "256k", "320k", "384k", "448k", "640k"]),
     summary: (p) => String(p.b),
+    summaryParams: ["b"],
   },
   {
     codec: "eac3",
@@ -746,6 +758,7 @@ export const ENCODERS: EncoderSchema[] = [
     codecId: "eac3",
     params: dolbyParams("640k", ["96k", "128k", "192k", "256k", "384k", "448k", "640k", "768k", "1024k", "1536k"]),
     summary: (p) => String(p.b),
+    summaryParams: ["b"],
   },
   {
     codec: "libmp3lame",
@@ -782,6 +795,7 @@ export const ENCODERS: EncoderSchema[] = [
       ...audioFormat(["32000", "44100", "48000"], 2),
     ],
     summary: (p) => (p.rc === "cbr" ? String(p.b) : `V${p.q}`),
+    summaryParams: ["rc", "b", "q"],
   },
   {
     codec: "flac",
@@ -804,6 +818,7 @@ export const ENCODERS: EncoderSchema[] = [
     ],
     derived: losslessDepth("s16", "s32"),
     summary: (p) => (p.depth === "auto" ? "lossless" : `lossless · ${p.depth} bit`),
+    summaryParams: ["depth"],
   },
   {
     codec: "alac",
@@ -813,6 +828,7 @@ export const ENCODERS: EncoderSchema[] = [
     params: [DEPTH_PARAM, ...audioFormat(["44100", "48000", "88200", "96000", "192000"])],
     derived: losslessDepth("s16p", "s32p"),
     summary: (p) => (p.depth === "auto" ? "lossless" : `lossless · ${p.depth} bit`),
+    summaryParams: ["depth"],
   },
   pcm("pcm_s16le", "PCM 16-bit (WAV, MOV)"),
   pcm("pcm_s24le", "PCM 24-bit (WAV, MOV)"),
@@ -870,6 +886,7 @@ export function getEncoderSchema(codec: string, media: EncoderMedia): EncoderSch
       codecId: guessCodecId(codec),
       params: media === "video" && /_nvenc$/.test(codec) ? [...GENERIC.video, NVENC_GPU_PARAM] : GENERIC[media],
       summary: (p) => (p.b ? String(p.b) : ""),
+      summaryParams: ["b"],
     };
     genericSchemas.set(key, s);
   }
@@ -883,4 +900,14 @@ export function withDefaults(schema: EncoderSchema, params: ParamValues): ParamV
 
 export function isParamVisible(p: ParamDef, values: ParamValues): boolean {
   return !p.visibleIf || p.visibleIf(values);
+}
+
+/**
+ * The settings a parameters node lists on its face: visible, not the default, and not already
+ * in the summary line.
+ */
+export function changedEncoderParams(schema: EncoderSchema, params: ParamValues): EncoderParamDef[] {
+  const values = withDefaults(schema, params);
+  const inSummary = new Set(schema.summary ? (schema.summaryParams ?? []) : []);
+  return schema.params.filter((p) => !inSummary.has(p.name) && isParamVisible(p, values) && String(values[p.name] ?? "") !== String(p.default ?? ""));
 }

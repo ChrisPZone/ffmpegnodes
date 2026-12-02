@@ -36,6 +36,7 @@ ffmpegnodes: a Tauri 2 + React 19 + React Flow (@xyflow/react) node editor that 
   - Code that needs an encoder's codec or params should use the resolved graph or `resolveEncoder`.
   - An encoder without parameters is an error, and its stream is left out of the command.
   - Quick fixes for encoder settings must target `paramsId`, not the encoder.
+  - The parameters node's face shows codec, the `summary` line, then every changed setting (`changedEncoderParams`) and the extra options. `summaryParams` must list every param `summary` reads, so they aren't shown twice; `src/nodes/defs/encoders.test.ts` checks it. Generic filter nodes likewise show every option that differs from ffmpeg's default.
 - **Stream Selectors** (`kind: "selector"`, `src/model/selectors.ts`): pick one stream of an Input by rule (media, languages in preference order, min. channels, commentary/forced/SDH, title regex, "Nth best"), so a graph keeps working when the Input file changes.
   - The Input always has a `streams` pad (domain `streams`, also without a probe); it feeds the selector's `src` pad. The selector's `frames` / `packets` pads stand for the picked stream.
   - `resolveSelectors(g)` rewires every selector wire to the picked Input pad (`f<n>` / `p<n>`, same wire id) and drops the selectors. It runs inside `resolveEncoders`, so everything that already calls that sees plain Input wires. Code that walks the editor graph back to an Input (`slotSource`, `letterboxSource`, `hdr10plusCopySource`, `upstreamInput`) looks through selectors with `throughSelector` / `selectorPick`.
