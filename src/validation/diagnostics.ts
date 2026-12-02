@@ -1,14 +1,14 @@
 // Graph-level checks beyond "does it serialize": availability, codec/container fit,
 // profile vs pixel format, implicit conversions.
 import { TEN_BIT_PIX_FMTS } from "../model/format";
-import { encoderOnGpuFrames, gpuResidency, isGpuEncoder, transferInto, upstreamInput } from "../model/hw";
-import type { Capabilities, Diagnostic, GNode, GpuInfo, Graph, Hdr10PlusNodeData, InputNodeData, MuxerNodeData, ResolvedEncoderData } from "../model/types";
+import { encoderOnGpuFrames, gpuResidency, isGpuEncoder, transferInto } from "../model/hw";
+import type { Capabilities, Diagnostic, FilterNodeData, GNode, GpuInfo, Graph, Hdr10PlusNodeData, InputNodeData, MuxerNodeData, ResolvedEncoderData } from "../model/types";
 import { resolveEncoders } from "../model/encoders";
 import { inactiveNodes } from "../model/active";
-import { selectorDiagnostics } from "../model/selectors";
+import { selectorDiagnostics, throughSelector } from "../model/selectors";
 import { letterboxDiagnostics, LETTERBOX_ID } from "../model/letterbox";
 import { isSequencePattern, toFramePattern } from "../model/sequence";
-import { encoderDefaults, getPads, HDR10PLUS_FRAMES, HDR10PLUS_IN, hdr10plusCopySource, nodeTitle } from "../nodes/defs";
+import { encoderDefaults, getPads, HDR10PLUS_FRAMES, HDR10PLUS_IN, hdr10plusCopySource, nodeTitle, PARAMS_PAD, parseInputPad } from "../nodes/defs";
 import { parseCrop } from "../serializer/hdr10plus";
 import { filterDefOf } from "../nodes/defs/generic";
 import { DEEP_IMAGE_PIX_FMT, EIGHT_BIT_IMAGE_FMTS, getEncoderSchema, isParamVisible, withDefaults } from "../nodes/defs/encoders";
@@ -250,11 +250,67 @@ function checkHdr10Plus(g: Graph, n: GNode<Hdr10PlusNodeData>, out: Diagnostic[]
     }
   }
   // HDR10+ describes PQ (HDR10) video
-  const input = upstreamInput(g, n.id);
-  const trcs = (input?.data.probe?.streams ?? []).filter((s) => s.codec_type === "video").map((s) => (s as { color_transfer?: string }).color_transfer).filter(Boolean);
-  if (trcs.length && !trcs.includes("smpte2084")) {
-    out.push({ severity: "warning", nodeId: n.id, message: `The source video is ${trcs[0]}, not PQ (smpte2084). HDR10+ is meant for HDR10 video.` });
+  const trc = measuredTransfer(g, n.id);
+  if (trc && !isPq(trc)) {
+    out.push({ severity: "warning", nodeId: n.id, message: `The measured video is ${trc}, not PQ (smpte2084). HDR10+ is meant for HDR10 video.` });
   }
+}
+
+const isPq = (trc: string) => /^(smpte2084|2084|pq)$/i.test(trc.trim());
+
+/**
+ * Transfer of the video an HDR10+ node describes: the copied stream's, or that of the frames it
+ * measures, following them back through filters. undefined when unknown (no probe tag, or a
+ * filter such as tonemap or lut3d may change it).
+ */
+export function measuredTransfer(g: Graph, nodeId: string): string | undefined {
+  const streamTrc = (input: GNode, index: number) =>
+    (input.data as InputNodeData).probe?.streams.find((s) => s.index === index && s.codec_type === "video")?.color_transfer || undefined;
+  const copy = hdr10plusCopySource(g, nodeId);
+  if (copy) {
+    const input = g.nodes.find((x) => x.id === copy.inputId);
+    return input && streamTrc(input, copy.streamIndex);
+  }
+  let e = g.edges.find((x) => x.target === nodeId && x.targetHandle === HDR10PLUS_FRAMES);
+  for (let depth = 0; e && depth < 200; depth++) {
+    const src = throughSelector(g, e.source, e.sourceHandle ?? "");
+    if (!src) return undefined;
+    if (src.node.data.kind === "input") {
+      const pad = parseInputPad(src.handle);
+      return pad ? streamTrc(src.node, pad.streamIndex) : undefined;
+    }
+    if (src.node.data.kind !== "filter") return undefined;
+    const set = transferSetBy(src.node.data);
+    if (set !== null) return set;
+    const id = src.node.id;
+    e = g.edges.find((x) => x.target === id && x.targetHandle !== PARAMS_PAD);
+  }
+  return undefined;
+}
+
+/** Filters that may change the transfer but don't say to what. */
+const OPAQUE_TRANSFER = new Set(["tonemap", "tonemap_opencl", "tonemap_vaapi", "lut3d", "lut1d", "haldclut", "lut", "lutrgb", "lutyuv", "geq", "libplacebo"]);
+
+/** The transfer a filter sets: a value, undefined (changed, unknown to what), or null (passed through). */
+function transferSetBy(d: FilterNodeData): string | undefined | null {
+  const name = filterDefOf(d)?.ffName ?? d.generic?.name ?? d.defId;
+  const p = (k: string) => {
+    const v = d.params[k];
+    return v === undefined || v === null || String(v).trim() === "" ? undefined : String(v).trim();
+  };
+  switch (name) {
+    case "zscale": {
+      const t = p("transfer") ?? p("t");
+      return t && t !== "input" ? t : null;
+    }
+    case "setparams":
+      return p("color_trc") ?? null;
+    case "colorspace":
+      return p("trc") ?? p("all") ?? null;
+    case "libplacebo":
+      return p("color_trc") ?? undefined;
+  }
+  return OPAQUE_TRANSFER.has(name) ? undefined : null;
 }
 
 function checkEncoder(

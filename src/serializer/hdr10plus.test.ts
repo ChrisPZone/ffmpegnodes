@@ -338,4 +338,39 @@ describe("validate HDR10+", () => {
     inp.data = { ...inp.data, probe: sdr } as NodeData;
     expect(msgs(g.graph)[0]).toMatch(/not PQ/);
   });
+
+  /** film() with its scale replaced by a generic `filter` with `params`, on an Input tagged `trc`. */
+  function filtered(filter: string, params: Record<string, string>, trc: string) {
+    const f = film({ scale: true });
+    const inp = f.g.nodes.find((n) => n.data.kind === "input")!;
+    inp.data = { ...inp.data, probe: { ...PROBE, streams: [{ ...PROBE.streams[0], color_transfer: trc } as ProbeResult["streams"][0], ...PROBE.streams.slice(1)] } } as NodeData;
+    const sc = f.g.nodes.find((n) => n.data.kind === "filter")!;
+    sc.data = { kind: "filter", defId: "generic", params, generic: { name: filter, io: "V->V", description: "" } };
+    for (const e of f.g.edges) {
+      if (e.target === sc.id) e.targetHandle = "in0";
+      if (e.source === sc.id) e.sourceHandle = "out0";
+    }
+    return f.g.graph;
+  }
+
+  it("checks the transfer of the measured frames, not the Input's", () => {
+    // linear EXR → zscale to PQ: fine
+    const pq = { transferin: "linear", transfer: "smpte2084", primaries: "bt2020", matrix: "bt2020nc" };
+    expect(msgs(filtered("zscale", pq, "linear"))).toEqual([]);
+    expect(msgs(filtered("setparams", { color_trc: "smpte2084" }, "bt709"))).toEqual([]);
+    // PQ source made SDR on the way
+    expect(msgs(filtered("zscale", { transfer: "bt709" }, "smpte2084"))[0]).toMatch(/measured video is bt709, not PQ/);
+    // a filter that keeps the transfer: the Input's counts
+    expect(msgs(filtered("zscale", { filter: "lanczos" }, "linear"))[0]).toMatch(/is linear, not PQ/);
+    // tonemap / LUTs: unknown, no warning
+    expect(msgs(filtered("lut3d", { file: "x.cube" }, "linear"))).toEqual([]);
+  });
+
+  it("checks a stream copy's own transfer", () => {
+    const { g } = film({ copy: true });
+    expect(msgs(g.graph).filter((m) => /not PQ/.test(m))).toEqual([]);
+    const inp = g.nodes.find((n) => n.data.kind === "input")!;
+    inp.data = { ...inp.data, probe: { ...PROBE, streams: [{ ...PROBE.streams[0], color_transfer: "arib-std-b67" } as ProbeResult["streams"][0], ...PROBE.streams.slice(1)] } } as NodeData;
+    expect(msgs(g.graph).some((m) => /arib-std-b67, not PQ/.test(m))).toBe(true);
+  });
 });
