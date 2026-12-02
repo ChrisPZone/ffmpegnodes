@@ -9,6 +9,7 @@ import type { GNode, Graph } from "../model/types";
 import { hdr10plusPlan, type Hdr10PlusPlan } from "../serializer/hdr10plus";
 import { hdr10plusSteps, runHdr10PlusJob } from "./hdr10plusJob";
 import { defaultFlavor, formatCommand } from "../serializer/shellQuote";
+import { keepExistingPaths } from "../model/outputName";
 
 /** The program a job's ffmpeg commands start: the path from Settings, else ffmpeg from PATH. */
 const ffmpegProgram = () => useGraph.getState().settings.ffmpegPath.trim() || "ffmpeg";
@@ -45,6 +46,15 @@ export async function startRun(ser: SerializeResult, errors: number, opts: { gra
   const outputs = ser.outputs.map((o) => o.path);
   const busy = outputs.filter((p) => st.jobs.some((j) => j.running && j.outputs.some((o) => samePath(o, p))));
   if (busy.length && (opts.batchId || !(await ipc.confirmDialog(`Another job is still writing ${busy.join(", ")}.\nRun anyway?`, { title: "Output in use", okLabel: "Run", cancelLabel: "Cancel" })))) return;
+
+  // Outputs with Overwrite off: ask before replacing a file (a batch checks this itself and skips the file)
+  if (!opts.batchId) {
+    const keep = keepExistingPaths(opts.graph ?? { nodes: st.nodes as GNode[], edges: st.edges }, ser.outputs);
+    const exist = keep.length ? await ipc.pathsExist(keep).catch(() => keep.map(() => false)) : [];
+    const found = keep.filter((_, i) => exist[i]);
+    const what = found.length === 1 ? `${found[0]} already exists` : `These files already exist:\n${found.join("\n")}\n`;
+    if (found.length && !(await ipc.confirmDialog(`${what}. Overwrite is off for this Output. Replace anyway?`, { title: "File exists", okLabel: "Replace", cancelLabel: "Cancel" }))) return;
+  }
 
   const n = ++seq;
   // unique across windows: they share the Rust job table

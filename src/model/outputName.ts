@@ -76,3 +76,8 @@ export function resolveOutputPaths<T extends Graph>(g: T): T {
   });
   return changed ? { ...g, nodes } : g;
 }
+
+/** Paths of the Outputs that must not replace an existing file (`overwrite: false`), from a serialized graph. */
+export function keepExistingPaths(g: G, outputs: readonly { nodeId: string; path: string }[]): string[] {
+  return outputs.filter((o) => g.nodes.find((n) => n.id === o.nodeId && n.data.kind === "muxer" && n.data.overwrite === false)).map((o) => o.path);
+}

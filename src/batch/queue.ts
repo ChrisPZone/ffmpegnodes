@@ -3,6 +3,7 @@
 // while it encodes. Pure apart from the injected deps, for tests.
 import type { BatchItem } from "../store/graph";
 import { pathKey, type Prepared } from "./prepare";
+import { keepExistingPaths } from "../model/outputName";
 
 export interface QueueDeps {
   prepare: (index: number) => Promise<Prepared>;
@@ -18,7 +19,6 @@ export interface QueueOptions {
   lanes: number;
   /** Jobs at the same time per lane. */
   parallel: number;
-  existing: "skip" | "overwrite";
 }
 
 const DONE: BatchItem["state"][] = ["done", "failed", "skipped", "cancelled"];
@@ -73,10 +73,12 @@ export async function runQueue(paths: string[], opts: QueueOptions, deps: QueueD
         continue;
       }
       for (const o of outs) claimed.set(pathKey(o), i);
-      if (opts.existing === "skip") {
-        const ex = await deps.exists(outs).catch(() => outs.map(() => false));
+      // Outputs with Overwrite off: an existing file skips the item
+      const keep = keepExistingPaths(p.graph, p.ser.outputs);
+      if (keep.length) {
+        const ex = await deps.exists(keep).catch(() => keep.map(() => false));
         if (ex.some(Boolean)) {
-          update(i, { state: "skipped", outputs: outs, error: "The output exists." });
+          update(i, { state: "skipped", outputs: outs, error: "The output exists (Overwrite is off)." });
           continue;
         }
       }

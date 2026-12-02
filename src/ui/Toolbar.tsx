@@ -203,7 +203,6 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [ffmpegPath, setFfmpeg] = useState(settings.ffmpegPath);
   const [ffprobePath, setFfprobe] = useState(settings.ffprobePath);
   const [parallel, setParallel] = useState(String(settings.batchParallel ?? 1));
-  const [existing, setExisting] = useState(settings.batchExisting ?? "skip");
   const [gpuLanes, setGpuLanes] = useState(settings.batchGpuLanes !== false);
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -240,13 +239,6 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
             <span>Files at the same time</span>
             <input type="number" min={1} max={8} value={parallel} onChange={(e) => setParallel(e.target.value)} title="Per GPU when the batch is spread over GPUs" />
           </label>
-          <label className="field inline">
-            <span>When an output exists</span>
-            <select value={existing} onChange={(e) => setExisting(e.target.value as "skip" | "overwrite")}>
-              <option value="skip">Skip the file</option>
-              <option value="overwrite">Overwrite it</option>
-            </select>
-          </label>
           <label className="field inline" title="A graph that runs on one NVIDIA GPU runs on every GPU, each taking the next file">
             <input type="checkbox" checked={gpuLanes} onChange={(e) => setGpuLanes(e.target.checked)} />
             <span>Spread over all NVIDIA GPUs</span>
@@ -270,7 +262,6 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
                 ffmpegPath,
                 ffprobePath,
                 batchParallel: Number.isFinite(n) && n >= 1 ? Math.min(8, n) : 1,
-                batchExisting: existing,
                 batchGpuLanes: gpuLanes,
               });
               onClose();

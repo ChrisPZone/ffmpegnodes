@@ -58,7 +58,7 @@ export async function startBatch(): Promise<string | undefined> {
   const batch = () => useGraph.getState().batches.find((b) => b.id === id);
   void runQueue(
     files,
-    { lanes: lanes.length, parallel, existing: settings.batchExisting ?? "skip" },
+    { lanes: lanes.length, parallel },
     {
       prepare: (i) => prepareItem(graph, inp.id, files[i], prepIpc, { caps: useGraph.getState().caps, gpus: useGraph.getState().gpus }),
       exists: (paths) => ipc.pathsExist(paths),

@@ -795,6 +795,9 @@ function MuxerInspector({ id, d }: { id: string; d: MuxerNodeData }) {
             )}
           </>
         )}
+        <Field label="Overwrite" hint="Replace the file when it exists. Off: a run asks first, a batch skips the file">
+          <input type="checkbox" checked={d.overwrite !== false} onChange={(e) => update({ overwrite: e.target.checked })} />
+        </Field>
         <Field label="End with shortest stream" hint="-shortest: stop when the first stream ends, e.g. a looped image with audio">
           <input type="checkbox" checked={!!d.shortest} onChange={(e) => update({ shortest: e.target.checked })} />
         </Field>

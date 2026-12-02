@@ -77,7 +77,7 @@ describe.skipIf(!ENABLED)("batch through real ffmpeg", () => {
 
     const states: string[] = files.map(() => "queued");
     const outputs: string[][] = files.map(() => []);
-    await runQueue(files, { lanes: 1, parallel: 1, existing: "overwrite" }, {
+    await runQueue(files, { lanes: 1, parallel: 1 }, {
       prepare: (i) => prepareItem(graph, "in", files[i], ipc),
       exists: async (ps) => ps.map((p) => existsSync(p)),
       run: async (p) => {

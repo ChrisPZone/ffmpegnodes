@@ -15,8 +15,6 @@ export interface Settings {
   zoomStep?: number;
   /** Batch: jobs at the same time per lane (default 1). */
   batchParallel?: number;
-  /** Batch: what to do when an item's output exists (default "skip"). */
-  batchExisting?: "skip" | "overwrite";
   /** Batch: spread GPU graphs over every NVIDIA GPU, one lane each (default true). */
   batchGpuLanes?: boolean;
 }
