@@ -118,6 +118,7 @@ ffmpegnodes: a Tauri 2 + React 19 + React Flow (@xyflow/react) node editor that 
 - **License:** the project is MIT (`LICENSE`). The bundled ffmpeg docs stay LGPL-2.1-or-later as FFmpeg text. Keep `THIRD_PARTY_NOTICES.md` current when bundling other third-party material, and never ship ffmpeg binaries without revisiting it.
 - **Naming:** the project name is always `ffmpegnodes`; no other spellings.
 - **UI text:** short and plain. Media colours are video yellow, audio red, subtitle blue. Parameter pads and wires use darker shades of those (`--params-*` tokens in `src/styles.css`).
+- **CSS** (`src/styles.css`): native CSS nesting, always written with `&` (`& .x`, `&.on`, `&:hover`), at most two levels. Declarations come before nested rules. Vite (Lightning CSS) flattens it in production builds; `pnpm dev` serves it as written.
 - **After changing UI code,** check it in the browser preview and keep the console free of errors.
 - **Line endings:** all text files are LF, enforced by `.gitattributes` (`eol=lf`) and `.editorconfig`. Scripts that rewrite files on Windows must read and write bytes, not text mode, which turns LF into CRLF. The normalization commit is listed in `.git-blame-ignore-revs`.
 - **Keep this file current:** when a change adds or alters an architecture rule, a convention or a workflow, update CLAUDE.md in the same commit.
