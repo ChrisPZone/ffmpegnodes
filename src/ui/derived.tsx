@@ -56,3 +56,5 @@ export function useDerived(): Derived {
 
 /** Arguments actually passed to ffmpeg when running (progress on stdout, overwrite without asking). */
 export const RUN_PREFIX = ["-hide_banner", "-y", "-nostats", "-progress", "pipe:1"];
+/** RUN_PREFIX for a command whose stdout carries data (the HDR10+ y4m): progress goes to stderr. */
+export const RUN_PREFIX_STDERR = ["-hide_banner", "-y", "-nostats", "-progress", "pipe:2"];

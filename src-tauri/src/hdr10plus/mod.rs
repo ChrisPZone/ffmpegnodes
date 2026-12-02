@@ -2,6 +2,7 @@
 //!
 //! - `hdr10plus_crop`: black bars from sample frames (ffmpeg commands built by the frontend)
 //! - `hdr10plus_analyse`: reads every frame of the analysis command, writes the JSON
+//! - `hdr10plus_encode`: the same, from the y4m Output of the job's own encode (one decode)
 //! - `hdr10plus_inject`: puts the JSON into a video-only MP4, keeping its timestamps
 //!
 //! Each runs under a step id in the shared job table (`Jobs`), so `cancel_job` stops it.
@@ -253,7 +254,7 @@ pub fn analyse_blocking(
     args: &[String],
     opts: stats::SceneOptions,
     json_out: &str,
-    mut progress: impl FnMut(u64),
+    progress: impl FnMut(u64),
 ) -> Result<AnalyseResult, String> {
     let (child, out, err) = spawn_ffmpeg(task, ff, args)?;
     let fail = |e: String| {
@@ -262,12 +263,52 @@ pub fn analyse_blocking(
         if task.is_cancelled() {
             "cancelled".to_string()
         } else {
-            format!("{e}\n{}", stderr_tail(&err))
+            format!("{e}
+{}", stderr_tail(&err))
         }
     };
-    let mut reader = y4m::Y4mReader::new(BufReader::with_capacity(1 << 22, out)).map_err(&fail)?;
+    let measured = measure_frames(out, opts, &|| task.is_cancelled(), progress).map_err(&fail)?;
+    let status = wait(&child);
+    if task.is_cancelled() {
+        return Err("cancelled".into());
+    }
+    if !status.is_some_and(|s| s.success()) {
+        return Err(format!("ffmpeg failed during the analysis
+{}", stderr_tail(&err)));
+    }
+    if measured.frames == 0 {
+        return Err(format!("no frames decoded
+{}", stderr_tail(&err)));
+    }
+    measured.write(json_out)
+}
+
+/// What `measure_frames` read: the scenes, ready for the JSON.
+pub struct Measured {
+    frames: u64,
+    scenes: Vec<stats::Scene>,
+    width: usize,
+    height: usize,
+}
+
+impl Measured {
+    fn write(self, json_out: &str) -> Result<AnalyseResult, String> {
+        std::fs::write(json_out, stats::build_json(&self.scenes)).map_err(|e| format!("Could not write {json_out}: {e}"))?;
+        Ok(AnalyseResult { frames: self.frames as usize, scenes: self.scenes.len(), width: self.width, height: self.height })
+    }
+}
+
+/// Reads yuv444p10le y4m frames from `out` until it ends and measures them on all cores.
+/// `progress` gets the number of frames done, about every 250 ms and at the end.
+fn measure_frames(
+    out: impl Read + Send + 'static,
+    opts: stats::SceneOptions,
+    cancelled: &dyn Fn() -> bool,
+    mut progress: impl FnMut(u64),
+) -> Result<Measured, String> {
+    let mut reader = y4m::Y4mReader::new(BufReader::with_capacity(1 << 22, out))?;
     if reader.subsampled {
-        return Err(fail("analysis frames must be yuv444p10le".into()));
+        return Err("analysis frames must be yuv444p10le".into());
     }
     let (w, h) = (reader.width, reader.height);
     let workers = thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 16);
@@ -304,10 +345,10 @@ pub fn analyse_blocking(
     let mut done = 0u64;
     let mut last = Instant::now();
     for msg in rx {
-        if task.is_cancelled() {
+        if cancelled() {
             break;
         }
-        let frames = msg.map_err(&fail)?;
+        let frames = msg?;
         let per = frames.len().div_ceil(workers);
         let results: Vec<stats::FrameResult> = thread::scope(|s| {
             let hs: Vec<_> = frames
@@ -326,20 +367,9 @@ pub fn analyse_blocking(
         }
     }
     let _ = reader_thread.join();
-    let status = wait(&child);
-    if task.is_cancelled() {
-        return Err("cancelled".into());
-    }
-    if !status.is_some_and(|s| s.success()) {
-        return Err(format!("ffmpeg failed during the analysis\n{}", stderr_tail(&err)));
-    }
-    if done == 0 {
-        return Err(format!("no frames decoded\n{}", stderr_tail(&err)));
-    }
     progress(done);
     builder.finish();
-    std::fs::write(json_out, stats::build_json(&builder.scenes)).map_err(|e| format!("Could not write {json_out}: {e}"))?;
-    Ok(AnalyseResult { frames: done as usize, scenes: builder.scenes.len(), width: w, height: h })
+    Ok(Measured { frames: done, scenes: builder.scenes, width: w, height: h })
 }
 
 #[tauri::command]
@@ -356,6 +386,56 @@ pub async fn hdr10plus_analyse(
     let reg = Registered::new(&app, &job_id)?;
     tauri::async_runtime::spawn_blocking(move || {
         analyse_blocking(&reg.task, &ff, &args, options, &json_out, |done| emit_progress(&app, &job_id, done, total))
+    })
+    .await
+    .map_err(|e| format!("analysis failed: {e}"))?
+}
+
+/// `hdr10plus_encode`'s error when ffmpeg itself failed (the frontend reports that as the encode's failure).
+const ENCODE_FAILED: &str = "the encode failed; see the log";
+
+/// The job's encode with the analysis as its last Output, a y4m on stdout (`encodeMeasureCommand`),
+/// so the frames are decoded once. It runs as job `job_id` like `run_job` (events, `cancel_job`),
+/// with `-progress pipe:2`; the analysis reports to `step_id`. Resolves when the analysis is done
+/// and ffmpeg has exited; a failed analysis stops ffmpeg.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn hdr10plus_encode(
+    app: AppHandle,
+    job_id: String,
+    step_id: String,
+    ffmpeg_path: Option<String>,
+    args: Vec<String>,
+    total: Option<u64>,
+    options: stats::SceneOptions,
+    json_out: String,
+) -> Result<AnalyseResult, String> {
+    let ff = exe(&ffmpeg_path, "ffmpeg");
+    let (child, out, stopped) = crate::ffmpeg::start_job(&app, &job_id, &args, &ff, true)?;
+    let out = out.ok_or("no stdout")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let measured = measure_frames(out, options, &|| false, |done| emit_progress(&app, &step_id, done, total));
+        let measured = match measured {
+            Ok(m) => m,
+            Err(_) if stopped.load(Ordering::SeqCst) => return Err("cancelled".into()),
+            Err(e) => {
+                let _ = child.lock().map(|mut c| c.kill());
+                wait(&child);
+                return Err(e);
+            }
+        };
+        let ok = wait(&child).is_some_and(|s| s.success());
+        // "q" (Stop) ends ffmpeg normally, but the frames are not all there
+        if stopped.load(Ordering::SeqCst) {
+            return Err("cancelled".into());
+        }
+        if !ok {
+            return Err(ENCODE_FAILED.into());
+        }
+        if measured.frames == 0 {
+            return Err("no frames decoded".into());
+        }
+        measured.write(&json_out)
     })
     .await
     .map_err(|e| format!("analysis failed: {e}"))?
@@ -485,6 +565,50 @@ mod e2e {
         let vi2 = p("vi2.mp4");
         inject::inject(&vi, &vi2, &json, 0, |_, _| true).unwrap();
         assert_eq!(std::fs::metadata(&vi2).unwrap().len(), std::fs::metadata(&vi).unwrap().len());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The encode with the analysis as its last Output (`hdr10plus_encode`): the y4m on stdout,
+    /// `-progress` on stderr. Measures the same frames as a separate analysis.
+    #[test]
+    fn encode_and_measure_in_one_ffmpeg() {
+        if !enabled() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("ffng-h10p-merged-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |f: &str| dir.join(f).to_string_lossy().into_owned();
+        let (src, enc, json1, json2) = (p("src.mkv"), p("enc.mkv"), p("a.json"), p("b.json"));
+        ff(&[
+            "-f", "lavfi", "-i", "testsrc2=s=320x180:r=24:d=3,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc,format=yuv420p10le",
+            "-c:v", "libx265", "-x265-params", "log-level=error", &src,
+        ]);
+        let branch = "scale=160:-2:flags=area";
+        let y4m = ["-pix_fmt", "yuv444p10le", "-fps_mode", "vfr", "-strict", "-1", "-f", "yuv4mpegpipe", "pipe:1"];
+
+        let mut args = s(&["-hide_banner", "-y", "-nostats", "-progress", "pipe:2", "-i", &src, "-filter_complex"]);
+        args.push(format!("[0:v]split=2[e][m];[m]{branch}[mo]"));
+        args.extend(s(&["-map", "[e]", "-c:v", "libx265", "-x265-params", "log-level=error", &enc, "-map", "[mo]", "-c:v", "wrapped_avframe"]));
+        args.extend(s(&y4m));
+        let mut child = command("ffmpeg").args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let out = child.stdout.take().unwrap();
+        let err = child.stderr.take().unwrap();
+        let lines = thread::spawn(move || BufReader::new(err).lines().map_while(Result::ok).collect::<Vec<_>>());
+        let merged = measure_frames(out, stats::SceneOptions::default(), &|| false, |_| {}).unwrap();
+        assert!(child.wait().unwrap().success());
+        let lines = lines.join().unwrap();
+        assert!(lines.iter().any(|l| l == "progress=end"), "progress on stderr");
+        assert!(lines.iter().any(|l| l.starts_with("Output #1, yuv4mpegpipe")), "log on stderr");
+        let merged = merged.write(&json1).unwrap();
+
+        let mut sep = s(&["-v", "error", "-nostdin", "-i", &src, "-vf", branch]);
+        sep.extend(s(&y4m));
+        let alone = analyse_blocking(&Task::default(), "ffmpeg", &sep, stats::SceneOptions::default(), &json2, |_| {}).unwrap();
+        assert_eq!((merged.frames, merged.scenes, merged.width, merged.height), (72, alone.scenes, 160, 90));
+        assert_eq!(alone.frames, 72);
+        assert_eq!(std::fs::read(&json1).unwrap(), std::fs::read(&json2).unwrap());
+        let frames = probe(&["-count_frames", "-select_streams", "v", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", &enc]);
+        assert_eq!(frames.trim(), "72");
         std::fs::remove_dir_all(&dir).ok();
     }
 

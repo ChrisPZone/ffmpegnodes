@@ -136,12 +136,19 @@ export class OutputInfoParser {
   streams: OutStreamInfo[] = [];
   private inOutput = false;
 
+  /** `outputs`: only the first this many are the job's own (later ones, e.g. the HDR10+ analysis pipe, are skipped). */
+  private outputs: number;
+  constructor(outputs = Infinity) {
+    this.outputs = outputs;
+  }
+
   /** True when the line added something. */
   feed(line: string): boolean {
     const o = line.match(OUTPUT_RE);
     if (o) {
-      this.inOutput = true;
       const index = Number(o[1]);
+      this.inOutput = index < this.outputs;
+      if (!this.inOutput) return false;
       if (!this.files.some((f) => f.index === index)) this.files.push({ index, format: o[2].trim(), path: o[3] });
       return true;
     }

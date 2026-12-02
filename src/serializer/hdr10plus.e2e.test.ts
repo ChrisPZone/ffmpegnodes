@@ -13,7 +13,7 @@ import { newHdr10PlusData, newInputData, newMuxerData } from "../nodes/defs";
 import { encoder, pushNode } from "../test/fixtures";
 import { negotiate } from "../validation/negotiate";
 import { validate } from "../validation/diagnostics";
-import { analysisCommand, copyAnalysisCommand, cropCommands, hdr10plusPlan } from "./hdr10plus";
+import { analysisCommand, copyAnalysisCommand, cropCommands, encodeMeasureCommand, hdr10plusPlan } from "./hdr10plus";
 import { serialize } from "./index";
 
 const ENABLED = !!process.env.FFMPEG_E2E;
@@ -129,6 +129,23 @@ describe.skipIf(!ENABLED)("HDR10+ job commands with real ffmpeg", () => {
       expect(chapters).toHaveLength(2);
     });
   }
+
+  it("encodes and measures in one ffmpeg: the y4m on stdout, progress on stderr", () => {
+    const out = join(dir, "merged.mkv");
+    const g = film(out);
+    const ser = serialize(g);
+    const c = encodeMeasureCommand(g, "hdr", { w: 1280, h: 536, x: 0, y: 92 });
+    expect(c.error).toBeUndefined();
+    const r = spawnSync("ffmpeg", ["-hide_banner", "-y", "-nostats", "-progress", "pipe:2", ...c.args], { maxBuffer: 1 << 30 });
+    expect(r.status).toBe(0);
+    // the same frames as the separate analysis
+    expect(y4m(r.stdout)).toEqual({ w: 640, h: 268, c: "444p10", frames: 72 });
+    expect(r.stderr.toString()).toMatch(/^progress=end\r?$/m);
+    // the job's own Output is written as without the analysis
+    const temp = ser.outputs[0].tempPath!;
+    expect(probe(temp).streams.map((x) => x.codec_type)).toEqual(["video", "audio"]);
+    expect(countPackets(temp)).toBe(72);
+  });
 });
 
 // A trimmed Input (-ss/-t) on a 23.976 fps mkv (1 ms timestamps) with 2 s GOPs, like a film.

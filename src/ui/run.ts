@@ -1,7 +1,7 @@
 import * as ipc from "../ipc/ffmpeg";
 import type { SerializeResult } from "../serializer";
 import { useGraph, type JobState } from "../store/graph";
-import { RUN_PREFIX } from "./derived";
+import { RUN_PREFIX, RUN_PREFIX_STDERR } from "./derived";
 import { OutputInfoParser, parseProgress } from "./jobInfo";
 import { jobDevices, usesNvidiaGpu } from "../model/devices";
 import { cancelAllPreviews } from "./previews";
@@ -88,10 +88,12 @@ export async function startRun(ser: SerializeResult, errors: number, opts: { gra
     z: 0,
     ...(opts.batchId ? { batchId: opts.batchId, minimized: true } : {}),
   });
-  addCommand(id, "Encode", args);
+  // an HDR10+ job records its encode itself: the command may carry the analysis
+  if (!hdr) addCommand(id, "Encode", args);
   const patch = (fn: (j: JobState) => Partial<JobState>) => useGraph.getState().updateJob(id, fn);
   const log = (line: string) => patch((j) => ({ log: j.log.length >= MAX_LOG ? [...j.log.slice(-MAX_LOG + 1), line] : [...j.log, line] }));
-  const parser = new OutputInfoParser();
+  // the HDR10+ analysis may be one more Output, a y4m on stdout
+  const parser = new OutputInfoParser(ser.outputs.length);
   const handlers = (onDone: (success: boolean, code: number | null) => void): ipc.JobHandlers => ({
     onProgress: (v) => patch(() => parseProgress(v, duration)),
     onLog: (line) =>
@@ -155,20 +157,35 @@ async function runHdr10Plus(
       cancel: (stepId) => ipc.cancelJob(stepId),
       removeTempFiles: (paths) => ipc.removeTempFiles(paths),
     },
-    encode: () =>
-      new Promise<boolean>((resolve) => {
+    encode: (merged) => {
+      let measured: Promise<ipc.Hdr10PlusAnalyseResult> | undefined;
+      const ok = new Promise<boolean>((resolve) => {
         encodeRunning = true;
         const done = (success: boolean, code: number | null) => {
           encodeRunning = false;
           log(success ? "✔ encode finished" : `✖ ffmpeg exited with code ${code ?? "?"}`);
           resolve(success);
         };
-        ipc.runJob(id, args, settings, handlers(done)).catch((e) => {
+        const failed = (e: unknown) => {
           log(`✖ ${String(e)}`);
           encodeRunning = false;
           resolve(false);
-        });
-      }),
+        };
+        if (merged) {
+          const a = [...RUN_PREFIX_STDERR, ...merged.args];
+          addCommand(id, "Encode + measure HDR10+", a);
+          measured = ipc.hdr10plusEncode(id, merged.stepId, { args: a, ...merged.req }, settings, handlers(done), merged.onProgress);
+          // ffmpeg did not start: no onDone will come
+          measured.catch((e) => {
+            if (/^Could not start/.test(String(e))) failed(e);
+          });
+        } else {
+          addCommand(id, "Encode", args);
+          ipc.runJob(id, args, settings, handlers(done)).catch(failed);
+        }
+      });
+      return { ok, measured };
+    },
     stopEncode: async () => {
       if (encodeRunning) await ipc.cancelJob(id);
     },

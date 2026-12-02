@@ -82,6 +82,8 @@ function fakeProbe(path: string, inputArgs: string[] = []): ProbeResult {
 const files = new Map<string, string>();
 const timers = new Map<string, { timer: ReturnType<typeof setInterval>; h: JobHandlers }>();
 const stepCancels = new Map<string, () => void>();
+/** Jobs stopped with cancel(), like the Rust job table's `stopped` flag. */
+const stoppedJobs = new Set<string>();
 
 /** Counts to `total` over `ms`; rejects with "cancelled" when cancel(stepId) is called. */
 function mockStep(stepId: string, total: number, ms: number, onProgress: (done: number, total?: number) => void): Promise<void> {
@@ -222,6 +224,27 @@ export const mockBackend = {
     await mockStep(stepId, frames, 3000, onProgress);
     return { frames, scenes: Math.max(1, Math.round(frames / 120)), width: 960, height: 400 };
   },
+  /** The encode with the analysis riding on it: the analysis follows the encode's frames and ends with it. */
+  async hdr10plusEncode(jobId: string, args: string[], total: number | undefined, h: JobHandlers, onProgress: (done: number, total?: number) => void) {
+    return new Promise<{ frames: number; scenes: number; width: number; height: number }>((resolve, reject) => {
+      let frames = 0;
+      // the fake log puts every stream into one Output: leave out the y4m Output (the last -map on)
+      void this.run(jobId, args.slice(0, args.lastIndexOf("-map")), {
+        onLog: h.onLog,
+        onProgress: (v) => {
+          h.onProgress(v);
+          frames = Number(v.frame) || frames;
+          onProgress(frames, total);
+        },
+        onDone: (ok, code) => {
+          h.onDone(ok, code);
+          if (stoppedJobs.delete(jobId)) reject(new Error("cancelled"));
+          else if (!ok) reject(new Error("the encode failed; see the log"));
+          else resolve({ frames, scenes: Math.max(1, Math.round(frames / 120)), width: 960, height: 400 });
+        },
+      });
+    });
+  },
   async hdr10plusInject(stepId: string, onProgress: (done: number, total?: number) => void) {
     await mockStep(stepId, 300, 800, onProgress);
     return { frames: 300, metadata: 300, warning: null };
@@ -230,6 +253,7 @@ export const mockBackend = {
     stepCancels.get(jobId)?.();
     const t = timers.get(jobId);
     if (!t) return;
+    stoppedJobs.add(jobId);
     clearInterval(t.timer);
     timers.delete(jobId);
     t.h.onLog("[mock] stopped with q");

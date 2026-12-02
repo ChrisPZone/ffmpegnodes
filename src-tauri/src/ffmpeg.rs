@@ -5,7 +5,8 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -17,7 +18,8 @@ use crate::Jobs;
 
 /// A running job step: an ffmpeg process, or a Rust task (HDR10+ analysis, inject) that may run ffmpeg itself.
 pub enum JobHandle {
-    Process { child: Arc<Mutex<Child>>, stdin: Option<ChildStdin> },
+    /// `stopped` is set by `cancel_job` (a stopped ffmpeg can still exit with success).
+    Process { child: Arc<Mutex<Child>>, stdin: Option<ChildStdin>, stopped: Arc<AtomicBool> },
     Task(Arc<crate::hdr10plus::Task>),
 }
 
@@ -295,14 +297,55 @@ struct DoneEvent {
 #[tauri::command]
 pub fn run_job(
     app: AppHandle,
-    jobs: State<'_, Jobs>,
     job_id: String,
     args: Vec<String>,
     ffmpeg_path: Option<String>,
 ) -> Result<(), String> {
-    let ff = exe(&ffmpeg_path, "ffmpeg");
-    let mut child = command(&ff)
-        .args(&args)
+    start_job(&app, &job_id, &args, &exe(&ffmpeg_path, "ffmpeg"), false).map(|_| ())
+}
+
+/// Where a job's `-progress` blocks arrive.
+fn emit_progress_block(app: &AppHandle, job_id: &str, values: &mut HashMap<String, String>, line: &str) {
+    if let Some((k, v)) = line.split_once('=') {
+        let k = k.trim().to_string();
+        let end = k == "progress";
+        values.insert(k, v.trim().to_string());
+        if end {
+            let _ = app.emit("job:progress", ProgressEvent { job_id: job_id.to_string(), values: std::mem::take(values) });
+        }
+    }
+}
+
+/// A `-progress` line ("frame=12", "speed=   1x", "progress=continue"), told apart from ffmpeg's
+/// log lines when both arrive on stderr, by its key. Values may be padded with spaces.
+pub(crate) fn is_progress_line(line: &str) -> bool {
+    const KEYS: [&str; 11] = [
+        "frame", "fps", "bitrate", "total_size", "out_time_us", "out_time_ms", "out_time",
+        "dup_frames", "drop_frames", "speed", "progress",
+    ];
+    let Some((k, _)) = line.split_once('=') else { return false };
+    // per-stream quality: stream_0_0_q
+    let stream_q = k.strip_prefix("stream_").and_then(|r| r.strip_suffix("_q")).is_some_and(|r| {
+        let mut p = r.split('_');
+        let num = |x: Option<&str>| x.is_some_and(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()));
+        num(p.next()) && num(p.next()) && p.next().is_none()
+    });
+    stream_q || KEYS.contains(&k)
+}
+
+/// Starts ffmpeg as job `job_id` and emits its events: `job:progress` (the `-progress` blocks),
+/// `job:log` (stderr lines) and `job:done`. With `stdout_for_caller` the `-progress` blocks are
+/// read from stderr (`-progress pipe:2`) and stdout is returned, e.g. for the y4m an HDR10+
+/// analysis reads while the job encodes.
+pub(crate) fn start_job(
+    app: &AppHandle,
+    job_id: &str,
+    args: &[String],
+    ff: &str,
+    stdout_for_caller: bool,
+) -> Result<(Arc<Mutex<Child>>, Option<ChildStdout>, Arc<AtomicBool>), String> {
+    let mut child = command(ff)
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -313,60 +356,65 @@ pub fn run_job(
     let stderr = child.stderr.take().ok_or("no stderr")?;
     let stdin = child.stdin.take();
     let child = Arc::new(Mutex::new(child));
+    let stopped = Arc::new(AtomicBool::new(false));
 
-    jobs.0
-        .lock()
-        .map_err(|_| "job table poisoned")?
-        .insert(job_id.clone(), JobHandle::Process { child: child.clone(), stdin });
+    {
+        let state = app.state::<Jobs>();
+        let mut map = state.0.lock().map_err(|_| "job table poisoned")?;
+        map.insert(job_id.to_string(), JobHandle::Process { child: child.clone(), stdin, stopped: stopped.clone() });
+    }
 
     // -progress emits blocks of key=value lines terminated by "progress=continue|end".
-    {
+    let stdout = if stdout_for_caller {
+        Some(stdout)
+    } else {
         let app = app.clone();
-        let job_id = job_id.clone();
+        let job_id = job_id.to_string();
         thread::spawn(move || {
             let mut values = HashMap::new();
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Some((k, v)) = line.split_once('=') {
-                    let k = k.trim().to_string();
-                    let end = k == "progress";
-                    values.insert(k, v.trim().to_string());
-                    if end {
-                        let _ = app.emit(
-                            "job:progress",
-                            ProgressEvent { job_id: job_id.clone(), values: std::mem::take(&mut values) },
-                        );
-                    }
-                }
+                emit_progress_block(&app, &job_id, &mut values, &line);
             }
         });
-    }
+        None
+    };
     {
         let app = app.clone();
-        let job_id = job_id.clone();
+        let job_id = job_id.to_string();
         thread::spawn(move || {
+            let mut values = HashMap::new();
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                let _ = app.emit("job:log", LogEvent { job_id: job_id.clone(), line });
+                if stdout_for_caller && is_progress_line(&line) {
+                    emit_progress_block(&app, &job_id, &mut values, &line);
+                } else {
+                    let _ = app.emit("job:log", LogEvent { job_id: job_id.clone(), line });
+                }
             }
         });
     }
     // Poll instead of blocking in wait() so cancel_job can still lock the child to kill it.
-    thread::spawn(move || loop {
-        let status = child.lock().ok().and_then(|mut c| c.try_wait().ok()).flatten();
-        if let Some(status) = status {
-            if let Some(state) = app.try_state::<Jobs>() {
-                if let Ok(mut map) = state.0.lock() {
-                    map.remove(&job_id);
+    {
+        let app = app.clone();
+        let job_id = job_id.to_string();
+        let child = child.clone();
+        thread::spawn(move || loop {
+            let status = child.lock().ok().and_then(|mut c| c.try_wait().ok()).flatten();
+            if let Some(status) = status {
+                if let Some(state) = app.try_state::<Jobs>() {
+                    if let Ok(mut map) = state.0.lock() {
+                        map.remove(&job_id);
+                    }
                 }
+                let _ = app.emit(
+                    "job:done",
+                    DoneEvent { job_id: job_id.clone(), code: status.code(), success: status.success() },
+                );
+                break;
             }
-            let _ = app.emit(
-                "job:done",
-                DoneEvent { job_id: job_id.clone(), code: status.code(), success: status.success() },
-            );
-            break;
-        }
-        thread::sleep(Duration::from_millis(100));
-    });
-    Ok(())
+            thread::sleep(Duration::from_millis(100));
+        });
+    }
+    Ok((child, stdout, stopped))
 }
 
 /// Ask ffmpeg to stop gracefully ("q" on stdin finalizes the file); kill after 3 s.
@@ -375,7 +423,10 @@ pub fn cancel_job(jobs: State<'_, Jobs>, job_id: String) -> Result<(), String> {
     let (child, stdin) = {
         let mut map = jobs.0.lock().map_err(|_| "job table poisoned")?;
         match map.get_mut(&job_id) {
-            Some(JobHandle::Process { child, stdin }) => (child.clone(), stdin.take()),
+            Some(JobHandle::Process { child, stdin, stopped }) => {
+                stopped.store(true, Ordering::SeqCst);
+                (child.clone(), stdin.take())
+            }
             Some(JobHandle::Task(t)) => {
                 t.cancel();
                 return Ok(());
@@ -438,6 +489,18 @@ pub fn write_text_file(path: String, contents: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_lines_on_stderr() {
+        for l in ["frame=12", "fps=23.98", "stream_0_0_q=-1.0", "stream_1_12_q=28.0", "bitrate=   0.0kbits/s", "total_size=N/A",
+            "out_time_us=500000", "out_time=00:00:00.500000", "dup_frames=0", "speed=   1x", "progress=end"] {
+            assert!(is_progress_line(l), "{l}");
+        }
+        for l in ["[hevc @ 000001] PPS id out of range: 0", "  Stream #0:0: Video: hevc", "Output #0, matroska, to 'a=b.mkv':",
+            "    title           : a=b", "stream_0_q=1", "frames=1", "frame", ""] {
+            assert!(!is_progress_line(l), "{l}");
+        }
+    }
 
     #[test]
     fn probe_args_put_input_options_before_the_file() {

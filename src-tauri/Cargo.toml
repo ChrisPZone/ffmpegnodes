@@ -26,3 +26,8 @@ glob = "0.3"
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
+
+# The HDR10+ frame measuring is per-pixel work: unoptimized it is about 12× slower, too slow
+# to keep up with ffmpeg under `pnpm tauri dev`. Dependencies stay at the dev default.
+[profile.dev.package.ffmpegnodes]
+opt-level = 1

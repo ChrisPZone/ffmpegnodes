@@ -6,7 +6,7 @@ import { insertHdr10Plus, canAddHdr10Plus } from "../store/addHdr10Plus";
 import { duplicateNodes } from "../store/duplicate";
 import { validate } from "../validation/diagnostics";
 import { negotiate } from "../validation/negotiate";
-import { analysisCommand, copyAnalysisCommand, cropCommands, hdr10plusPlan, parseCrop } from "./hdr10plus";
+import { analysisCommand, copyAnalysisCommand, cropCommands, encodeMeasureCommand, hdr10plusPlan, parseCrop } from "./hdr10plus";
 import { hdr10plusTempPath, serialize } from "./index";
 
 const PROBE: ProbeResult = {
@@ -143,6 +143,51 @@ describe("analysisCommand", () => {
     const { g, hdr } = film();
     g.edges = g.edges.filter((e) => e.targetHandle !== "frames");
     expect(analysisCommand(g.graph, hdr).error).toMatch(/Connect the frames/);
+  });
+});
+
+describe("encodeMeasureCommand", () => {
+  const tail = (c: { args: string[] }) => c.args.slice(c.args.indexOf("C:/v/out.hdr10plus-tmp.mkv") + 1);
+  const Y4M = ["-c:v:0", "wrapped_avframe", "-pix_fmt:v:0", "yuv444p10le", "-f", "yuv4mpegpipe", "-fps_mode", "vfr", "-strict", "-1", "pipe:1"];
+
+  it("adds the y4m pipe as the last Output, after the job's own, which stay as they are", () => {
+    const { g, hdr } = film();
+    const c = encodeMeasureCommand(g.graph, hdr, { w: 3840, h: 1600, x: 0, y: 280 });
+    expect(c.error).toBeUndefined();
+    // one -i: the encoder maps the Input stream, the branch filters it, ffmpeg decodes it once
+    expect(c.args.filter((x) => x === "-i")).toHaveLength(1);
+    expect(c.args).toContain("[0:v]crop=3840:1600:0:280,scale=960:-2:flags=area[v]");
+    const own = serialize(g.graph).args;
+    const enc = own.indexOf("-c:v:0");
+    expect(c.args.slice(c.args.indexOf("-c:v:0"), c.args.indexOf("C:/v/out.hdr10plus-tmp.mkv") + 1)).toEqual(own.slice(enc));
+    expect(tail(c)).toEqual(["-map", "[v]", ...Y4M]);
+    expect(c.durationSec).toBe(600);
+    expect(c.fps).toBeCloseTo(23.976);
+  });
+
+  it("splits the frames after the graph's own filters", () => {
+    const { g, hdr } = film({ scale: true });
+    const c = encodeMeasureCommand(g.graph, hdr);
+    expect(c.args[c.args.indexOf("-filter_complex") + 1]).toBe("[0:v]scale=1920:-2,split=2[v0][t0];[t0]scale=960:-2:flags=area[v1]");
+    expect(c.args).toContain("[v0]");
+    expect(tail(c)).toEqual(["-map", "[v1]", ...Y4M]);
+  });
+
+  it("keeps CUDA frames on the GPU for the encoder and downloads only the measured ones", () => {
+    const { g, inp, enc, hdr } = film({ codec: "hevc_nvenc", hwaccel: "cuda" });
+    const sc = g.add({ ...newFilterData("scale_cuda"), params: { ...newFilterData("scale_cuda").params, w: "1920", h: "-2" } });
+    g.edges = g.edges.filter((e) => !(e.source === inp && e.sourceHandle === "f0"));
+    g.link(inp, "f0", sc, "in");
+    g.link(sc, "out", enc, "in");
+    g.link(sc, "out", hdr, "frames");
+    const a = encodeMeasureCommand(g.graph, hdr).args;
+    expect(a.slice(0, 6)).toEqual(["-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-i", "in.mkv"]);
+    expect(a[a.indexOf("-filter_complex") + 1]).toBe("[0:v]scale_cuda=1920:-2,split=2[v0][t0];[t0]hwdownload,format=p010le,scale=960:-2:flags=area[v1]");
+  });
+
+  it("is not used for a stream copy", () => {
+    const { g, hdr } = film({ copy: true });
+    expect(encodeMeasureCommand(g.graph, hdr).error).toMatch(/stream copy/);
   });
 });
 

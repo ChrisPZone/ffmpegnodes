@@ -43,6 +43,7 @@ pub fn run() {
             exr::exr_channels,
             hdr10plus::hdr10plus_crop,
             hdr10plus::hdr10plus_analyse,
+            hdr10plus::hdr10plus_encode,
             hdr10plus::hdr10plus_inject,
             hdr10plus::remove_temp_files,
         ])

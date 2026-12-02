@@ -5,7 +5,8 @@ import { encoder, pushNode } from "../test/fixtures";
 import { serialize } from "../serializer";
 import { hdr10plusPlan } from "../serializer/hdr10plus";
 import type { JobStep } from "../store/graph";
-import { hdr10plusSteps, middleEllipsis, runHdr10PlusJob, type StepIpc } from "./hdr10plusJob";
+import type { Hdr10PlusAnalyseResult } from "../ipc/ffmpeg";
+import { hdr10plusSteps, middleEllipsis, runHdr10PlusJob, type MergedMeasure, type StepIpc } from "./hdr10plusJob";
 
 const PROBE: ProbeResult = {
   format: { duration: "10" },
@@ -73,18 +74,34 @@ function fakeIpc(opts: { fail?: string; slowAnalyse?: boolean } = {}) {
   return { ipc, calls, cancelled };
 }
 
+/**
+ * Runs the job with `encode` as ffmpeg's result. Like Rust's hdr10plus_encode, an analysis on the
+ * encode reads until ffmpeg ends: it is cancelled after a stop and fails when ffmpeg failed.
+ */
 function run(g: Graph, ipc: StepIpc, encode: () => Promise<boolean>, stopped = () => false) {
   const plan = hdr10plusPlan(g, serialize(g));
   let steps: JobStep[] = hdr10plusSteps(plan, (n) => n);
   const log: string[] = [];
   const commands: string[] = [];
+  const merged: MergedMeasure[] = [];
   let encodeStopped = false;
   const p = runHdr10PlusJob({
     jobId: "job",
     graph: g,
     plan,
     ipc,
-    encode,
+    encode: (m) => {
+      commands.push(m ? "Encode + measure HDR10+" : "Encode");
+      const ok = encode();
+      if (!m) return { ok };
+      merged.push(m);
+      const measured = new Promise<Hdr10PlusAnalyseResult>((resolve, reject) => {
+        const a = ipc.analyse(m.stepId, { args: m.args, ...m.req }, m.onProgress);
+        a.catch(reject);
+        void ok.then((o) => (stopped() || encodeStopped ? reject(new Error("cancelled")) : !o ? reject(new Error("the encode failed; see the log")) : a.then(resolve, reject)));
+      });
+      return { ok, measured };
+    },
     stopEncode: async () => void (encodeStopped = true),
     stopped,
     onStop: () => undefined,
@@ -92,15 +109,20 @@ function run(g: Graph, ipc: StepIpc, encode: () => Promise<boolean>, stopped = (
     log: (l) => log.push(l),
     command: (label) => commands.push(label),
   });
-  return { p, steps: () => steps, log, commands, encodeStopped: () => encodeStopped };
+  return { p, steps: () => steps, log, commands, merged, encodeStopped: () => encodeStopped };
 }
 
 describe("runHdr10PlusJob", () => {
-  it("finds the bars, measures the cropped picture next to the encode, then injects and remuxes", async () => {
+  it("finds the bars, measures the cropped picture on the encode, then injects and remuxes", async () => {
     const f = fakeIpc();
     const r = run(graph(), f.ipc, async () => true);
     expect(await r.p).toBe("success");
     expect(f.calls).toEqual(["crop:hdr", "analyse:hdr cropped", "ffmpeg extract", "inject", "ffmpeg remux", "rm 4"]);
+    // one ffmpeg: the job's Output, then the y4m pipe
+    expect(r.merged).toHaveLength(1);
+    expect(r.merged[0].args).toContain("out.hdr10plus-tmp.mkv");
+    expect(r.merged[0].args[r.merged[0].args.length - 1]).toBe("pipe:1");
+    expect(r.merged[0].req.total).toBe(240);
     expect(r.steps().map((s) => [s.key, s.state])).toEqual([
       ["crop:hdr", "done"],
       ["analyse:hdr", "done"],
@@ -108,8 +130,8 @@ describe("runHdr10PlusJob", () => {
       ["write:mux", "done"],
     ]);
     expect(r.steps()[0].detail).toBe("1920×800 at 0,140 (20 of 24 frames usable)");
-    // every command it starts is recorded, in order (the encode is recorded by run.ts)
-    expect(r.commands.filter((c) => !c.startsWith("Black bars")).map((c) => c.split(" ")[0])).toEqual(["Measure", "Extract", "Final"]);
+    // every command it starts is recorded, in order
+    expect(r.commands.filter((c) => !c.startsWith("Black bars"))).toEqual(["Encode + measure HDR10+", "Extract out.hdr10plus-tmp.v0.mp4", "Final file out.mkv"]);
     expect(r.commands.filter((c) => c.startsWith("Black bars")).length).toBeGreaterThan(0);
   });
 
@@ -123,6 +145,8 @@ describe("runHdr10PlusJob", () => {
     expect(await r.p).toBe("success");
     // the bars come from the Input while encoding; the copy is measured once it exists
     expect(f.calls).toEqual(["crop:hdr", "encoded", "ffmpeg extract", "analyse:hdr cropped", "inject", "ffmpeg remux", "rm 4"]);
+    expect(r.merged).toEqual([]);
+    expect(r.commands[0]).toBe("Encode");
     expect(r.steps().every((s) => s.state === "done")).toBe(true);
   });
 
@@ -153,8 +177,10 @@ describe("runHdr10PlusJob", () => {
       return false;
     });
     expect(await r.p).toBe("failed");
-    expect(f.cancelled).toContain("analyse:hdr");
+    // the analysis on the encode ends with it; the failure is the encode's
+    expect(r.steps().find((s) => s.key === "analyse:hdr")?.state).toBe("cancelled");
     expect(r.steps().find((s) => s.key === "encode")?.state).toBe("failed");
+    expect(r.log).toContain("✖ The encode failed; see the log.");
   });
 
   it("reports a stop by the user as cancelled", async () => {

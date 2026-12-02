@@ -1,13 +1,15 @@
 // The steps of a job with HDR10+ streams around the normal encode (see serializer/hdr10plus.ts):
-//   per HDR10+ node: [black bars] → measure        ┐ in parallel
-//   encode (Outputs with HDR10+ go to temp files)  ┘
+//   [black bars] → encode + measure, in one ffmpeg   (the first node that measures encoded frames:
+//                  (Outputs with HDR10+ go to temp     its frames are split off to a y4m on stdout,
+//                  files)                              so they are decoded once)
+//   other nodes: [black bars] → measure, next to it
 //   (a stream copy is measured after the encode, from the copied stream: extract → measure)
 //   per such Output: extract → inject → final file
 // A failed or stopped step stops the others. Temp files are deleted at the end in any case.
 // IPC comes in as `StepIpc`, so the order of things can be tested without Tauri.
 import type { Graph } from "../model/types";
 import type { Hdr10PlusAnalyseResult, Hdr10PlusCropResult, Hdr10PlusInjectResult, JobHandlers } from "../ipc/ffmpeg";
-import { analysisCommand, copyAnalysisCommand, cropCommands, type Crop, type Hdr10PlusPlan } from "../serializer/hdr10plus";
+import { analysisCommand, copyAnalysisCommand, cropCommands, encodeMeasureCommand, type Crop, type Hdr10PlusPlan } from "../serializer/hdr10plus";
 import type { JobStep } from "../store/graph";
 
 export interface StepIpc {
@@ -21,13 +23,29 @@ export interface StepIpc {
 
 type Progress = (done: number, total?: number) => void;
 
+/** An analysis that rides on the encode: its y4m is the encode's last Output (`encodeMeasureCommand`). */
+export interface MergedMeasure {
+  /** The encode command with the y4m Output, without the run options (progress must go to stderr). */
+  args: string[];
+  /** Where the analysis reports its progress. */
+  stepId: string;
+  req: { total?: number; options: Record<string, unknown>; jsonOut: string };
+  onProgress: Progress;
+}
+
+/** `hdr10plusEncode`'s error when ffmpeg itself failed: that is the encode's failure, not the analysis's. */
+export const isEncodeFailure = (e: unknown) => /^the encode failed/.test(e instanceof Error ? e.message : String(e));
+
 export interface Hdr10PlusJobCtx {
   jobId: string;
   graph: Graph;
   plan: Hdr10PlusPlan;
   ipc: StepIpc;
-  /** Runs the main ffmpeg command; resolves with its success once it has ended. */
-  encode: () => Promise<boolean>;
+  /**
+   * Runs the main ffmpeg command (and records it); `ok` resolves with its success once it has
+   * ended. With `merged` it also measures (`measured`, see `hdr10plusEncode`).
+   */
+  encode: (merged?: MergedMeasure) => { ok: Promise<boolean>; measured?: Promise<Hdr10PlusAnalyseResult> };
   /** Stops the main ffmpeg command (when another step failed). */
   stopEncode: () => Promise<void>;
   /** The user clicked Stop. */
@@ -171,28 +189,78 @@ export async function runHdr10PlusJob(ctx: Hdr10PlusJobCtx): Promise<"success" |
   };
 
   const fail = (e: unknown) => abort(ctx.stopped() ? "cancelled" : "failed", e);
-  ctx.setStep("encode", { state: "running" });
-  const encoded = ctx.encode().then(async (ok) => {
-    const stopped = ctx.stopped() || outcome;
-    ctx.setStep("encode", { state: stopped ? "cancelled" : ok ? "done" : "failed", ...(ok && !stopped ? { progress: 1 } : {}) });
-    if (ctx.stopped()) await abort("cancelled");
-    else if (!ok) await abort("failed", new Error("The encode failed; see the log."));
-  });
-  await Promise.all([
-    ...plan.analyses
-      .filter((a) => a.analyse)
-      .map(async (a) => {
-        const crop = await findCrop(a);
-        // a stream copy is measured once it has been written
-        if (a.fromCopy) {
-          await encoded;
-          if (outcome || ctx.stopped()) return;
-        }
-        await measure(a, crop);
-      })
-      .map((p) => p.catch(fail)),
-    encoded,
-  ]);
+  const analyses = plan.analyses.filter((a) => a.analyse);
+
+  // the first node that measures encoded frames rides on the encode; it needs its crop first
+  const first = analyses.find((a) => !a.fromCopy);
+  let merged: { a: Analysis; crop: Crop | undefined; cmd: ReturnType<typeof encodeMeasureCommand> } | undefined;
+  let firstCrop: Promise<Crop | undefined> | undefined;
+  if (first) {
+    firstCrop = findCrop(first);
+    let crop: Crop | undefined;
+    try {
+      crop = await firstCrop;
+    } catch (e) {
+      await fail(e);
+    }
+    if (!outcome && !ctx.stopped()) {
+      const cmd = encodeMeasureCommand(ctx.graph, first.nodeId, crop);
+      if (cmd.error) ctx.log(`HDR10+: measuring in a separate ffmpeg (${cmd.error})`);
+      else merged = { a: first, crop, cmd };
+    }
+  }
+
+  if (outcome || ctx.stopped()) {
+    if (!outcome) outcome = "cancelled";
+    ctx.setStep("encode", { state: "cancelled" });
+  } else {
+    ctx.setStep("encode", { state: "running" });
+    const key = merged && `analyse:${merged.a.nodeId}`;
+    const run = ctx.encode(
+      merged && key
+        ? {
+            args: merged.cmd.args,
+            stepId: `${ctx.jobId}:${key}`,
+            req: { total: merged.cmd.durationSec && merged.cmd.fps ? Math.round(merged.cmd.durationSec * merged.cmd.fps) : undefined, options: { ...merged.a.options }, jsonOut: merged.a.jsonPath },
+            onProgress: progressOf(key),
+          }
+        : undefined,
+    );
+    // the analysis on the encode: a failure of ffmpeg itself is reported as the encode's
+    const measuredMerged = merged && key && run.measured
+      ? step(key, () => run.measured!)
+          .then((r) => {
+            ctx.setStep(key, { detail: `${r.frames} frames, ${r.scenes} scenes` });
+            ctx.log(`HDR10+: measured ${r.frames} frames (${r.scenes} scenes) → ${merged!.a.jsonPath}`);
+          })
+          .catch((e) => (isEncodeFailure(e) ? ctx.setStep(key, { state: "cancelled", detail: undefined }) : fail(e)))
+      : undefined;
+    const encoded = run.ok.then(async (ok) => {
+      // a failed analysis stops ffmpeg: let it report first
+      await measuredMerged;
+      const stopped = ctx.stopped() || outcome;
+      ctx.setStep("encode", { state: stopped ? "cancelled" : ok ? "done" : "failed", ...(ok && !stopped ? { progress: 1 } : {}) });
+      if (ctx.stopped()) await abort("cancelled");
+      else if (!ok) await abort("failed", new Error("The encode failed; see the log."));
+    });
+    await Promise.all([
+      ...analyses
+        .filter((a) => a !== merged?.a)
+        .map(async (a) => {
+          // the first node's crop is known already when it could not ride on the encode
+          const crop = a === first ? await firstCrop : await findCrop(a);
+          // a stream copy is measured once it has been written
+          if (a.fromCopy) {
+            await encoded;
+            if (outcome || ctx.stopped()) return;
+          }
+          await measure(a, crop);
+        })
+        .map((p) => p.catch(fail)),
+      measuredMerged,
+      encoded,
+    ]);
+  }
   if (ctx.stopped() && !outcome) outcome = "cancelled";
 
   // ---- per Output: copy each HDR10+ stream out, add the metadata, write the final file

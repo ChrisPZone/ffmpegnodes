@@ -61,6 +61,18 @@ describe("OutputInfoParser", () => {
     expect(p.streams[2]).toMatchObject({ output: 1, index: 0, media: "subtitle", codec: "subrip" });
   });
 
+  it("skips Outputs after the job's own (the HDR10+ analysis pipe)", () => {
+    const p = new OutputInfoParser(1);
+    for (const l of [
+      "Output #0, matroska, to 'o.hdr10plus-tmp.mkv':",
+      "  Stream #0:0: Video: hevc (Main 10), p010le(tv, bt2020nc/unknown/unknown, progressive), 1920x1080, 24 fps",
+      "Output #1, yuv4mpegpipe, to 'pipe:1':",
+      "  Stream #1:0: Video: wrapped_avframe, yuv444p10le(tv, progressive), 960x540, 24 fps",
+    ]) p.feed(l);
+    expect(p.files.map((f) => f.path)).toEqual(["o.hdr10plus-tmp.mkv"]);
+    expect(p.streams.map((s) => s.codec)).toEqual(["hevc"]);
+  });
+
   it("does not take stream flags for a profile", () => {
     const p = feedAll(`Output #0, matroska, to 'o.mkv':
   Stream #0:3(eng): Subtitle: hdmv_pgs_subtitle (default)

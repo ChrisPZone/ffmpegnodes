@@ -109,6 +109,17 @@ export interface JobHandlers {
 /** Start ffmpeg; resolves once it is running. Handlers fire until onDone. */
 export async function runJob(jobId: string, args: string[], s: Settings, h: JobHandlers): Promise<void> {
   if (!isTauri()) return mockBackend.run(jobId, args, h);
+  const cleanup = await jobListeners(jobId, h);
+  try {
+    await invoke("run_job", { jobId, args, ffmpegPath: opt(s.ffmpegPath) });
+  } catch (err) {
+    cleanup();
+    throw err;
+  }
+}
+
+/** Passes the job:progress / job:log / job:done events of `jobId` to `h` until job:done; returns the cleanup. */
+async function jobListeners(jobId: string, h: JobHandlers): Promise<() => void> {
   const unlisten: UnlistenFn[] = [];
   const cleanup = () => unlisten.splice(0).forEach((u) => u());
   unlisten.push(
@@ -124,12 +135,7 @@ export async function runJob(jobId: string, args: string[], s: Settings, h: JobH
       h.onDone(e.payload.success, e.payload.code);
     }),
   );
-  try {
-    await invoke("run_job", { jobId, args, ffmpegPath: opt(s.ffmpegPath) });
-  } catch (err) {
-    cleanup();
-    throw err;
-  }
+  return cleanup;
 }
 
 // ---------------------------------------------------------------- HDR10+ steps (src-tauri/src/hdr10plus)
@@ -184,6 +190,32 @@ export async function hdr10plusAnalyse(
 ): Promise<Hdr10PlusAnalyseResult> {
   if (!isTauri()) return mockBackend.hdr10plusAnalyse(stepId, req.total, onProgress);
   return withStepProgress(stepId, onProgress, () => invoke<Hdr10PlusAnalyseResult>("hdr10plus_analyse", { jobId: stepId, ffmpegPath: opt(s.ffmpegPath), ...req }));
+}
+
+/**
+ * Runs the job's encode with an HDR10+ analysis as its last Output (`encodeMeasureCommand`), so the
+ * frames are decoded once. The encode reports through `h` under `jobId` like `runJob` (its
+ * `-progress` must go to stderr: stdout carries the y4m) and stops with `cancelJob(jobId)`; the
+ * analysis reports to `stepId`. Resolves when both are done; rejects with "cancelled" after a stop,
+ * with "the encode failed …" when ffmpeg failed, else with the analysis error (ffmpeg is stopped).
+ */
+export async function hdr10plusEncode(
+  jobId: string,
+  stepId: string,
+  req: { args: string[]; total?: number; options: Record<string, unknown>; jsonOut: string },
+  s: Settings,
+  h: JobHandlers,
+  onProgress: (done: number, total?: number) => void,
+): Promise<Hdr10PlusAnalyseResult> {
+  if (!isTauri()) return mockBackend.hdr10plusEncode(jobId, req.args, req.total, h, onProgress);
+  const unlisten = await jobListeners(jobId, h);
+  try {
+    return await withStepProgress(stepId, onProgress, () => invoke<Hdr10PlusAnalyseResult>("hdr10plus_encode", { jobId, stepId, ffmpegPath: opt(s.ffmpegPath), ...req }));
+  } catch (err) {
+    // ffmpeg did not start: no job:done will come
+    if (/^Could not start/.test(String(err))) unlisten();
+    throw err;
+  }
 }
 
 /** Writes `output` = the video-only MP4 `input` with the metadata of `jsonPath` in every frame. */

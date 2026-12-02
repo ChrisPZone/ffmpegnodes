@@ -77,6 +77,29 @@ function measureCommand(g: Graph, nodeId: string, o: MeasureOpts): MeasureComman
 
 /** `g` (without sinks) plus [crop →] [scale →] a 10-bit y4m pipe Output on the pad `from`. */
 function measureFrom(g: Graph, from: { node: string; pad: string }, o: MeasureOpts): MeasureCommand {
+  const { graph, fps } = withMeasureBranch(g, from, o);
+  const ser = serialize(graph);
+  const err = ser.diagnostics.find((d) => d.severity === "error");
+  if (err) return { args: [], error: err.message };
+  const args = measureOutputArgs(ser.args, o);
+  if (!args) return { args: [], error: "Could not build the analysis command." };
+  return { args: ["-v", "error", "-nostdin", "-hide_banner", ...args], durationSec: ser.durationSec, fps };
+}
+
+/**
+ * The options of the y4m Output, put in front of its `pipe:1` (the last argument).
+ * y4m would default to -fps_mode cfr, which duplicates frames whose timestamps are off its grid
+ * (e.g. after -ss); the mkv/mp4/mov/ts Outputs pass frames as vfr. 10-bit y4m is not "official".
+ */
+function measureOutputArgs(serArgs: string[], o: MeasureOpts): string[] | undefined {
+  if (serArgs[serArgs.length - 1] !== "pipe:1") return undefined;
+  const args = [...serArgs];
+  args.splice(args.length - 1, 0, ...(o.frames ? ["-frames:v", String(o.frames)] : []), "-fps_mode", o.fpsMode ?? "vfr", "-strict", "-1");
+  return args;
+}
+
+/** `g` plus [crop →] [scale →] a wrapped_avframe encoder → y4m Output on `pipe:1`, fed from `from`; it comes last. */
+function withMeasureBranch(g: Graph, from: { node: string; pad: string }, o: MeasureOpts): { graph: Graph; fps?: number } {
   const nodes: GNode[] = [...g.nodes];
   const edges: GEdge[] = [...g.edges];
   const at = { x: 0, y: 0 };
@@ -114,22 +137,37 @@ function measureFrom(g: Graph, from: { node: string; pad: string }, o: MeasureOp
     { id: `${ENC}<`, source: src.node, sourceHandle: src.pad, target: ENC, targetHandle: "in" },
     { id: `${ENC}>`, source: ENC, sourceHandle: "out", target: MUX, targetHandle: mux.slots[0].id },
   );
-
-  const ser = serialize({ nodes, edges });
-  const err = ser.diagnostics.find((d) => d.severity === "error");
-  if (err) return { args: [], error: err.message };
-  const args = [...ser.args];
-  if (args[args.length - 1] !== "pipe:1") return { args: [], error: "Could not build the analysis command." };
-  // y4m would default to -fps_mode cfr, which duplicates frames whose timestamps are off its grid
-  // (e.g. after -ss); the mkv/mp4/mov/ts Outputs pass frames as vfr. 10-bit y4m is not "official".
-  args.splice(args.length - 1, 0, ...(o.frames ? ["-frames:v", String(o.frames)] : []), "-fps_mode", o.fpsMode ?? "vfr", "-strict", "-1");
-  return { args: ["-v", "error", "-nostdin", "-hide_banner", ...args], durationSec: ser.durationSec, fps: video?.fps };
+  return { graph: { nodes, edges }, fps: video?.fps };
 }
 
 /** The whole analysis: every frame, cropped and scaled down, as yuv444p10le y4m. */
 export function analysisCommand(g: Graph, nodeId: string, crop?: Crop): MeasureCommand {
   const d = g.nodes.find((n) => n.id === nodeId)?.data as Hdr10PlusNodeData | undefined;
   return measureCommand(g, nodeId, { crop, width: d?.analysisWidth || 960, pix: "yuv444p10le" });
+}
+
+/**
+ * The job's encode with the analysis of `nodeId` as one more Output: the frames are decoded once
+ * and `split` between the encoders and the y4m `pipe:1` that Rust measures. Without the leading
+ * run options; stdout carries the y4m, so the job's `-progress` must go to stderr. Not for a
+ * stream copy (its analysis decodes the copy after the encode).
+ */
+export function encodeMeasureCommand(g: Graph, nodeId: string, crop?: Crop): MeasureCommand {
+  const node = g.nodes.find((n) => n.id === nodeId);
+  if (node?.data.kind !== "hdr10plus") return { args: [], error: "Not an HDR10+ node." };
+  if (hdr10plusCopySource(g, nodeId)) return { args: [], error: "A stream copy is measured after the encode." };
+  const feed = g.edges.find((e) => e.target === nodeId && e.targetHandle === HDR10PLUS_FRAMES);
+  if (!feed) return { args: [], error: "Connect the frames to analyse (normally the encoder's input)." };
+  const o: MeasureOpts = { crop, width: node.data.analysisWidth || 960, pix: "yuv444p10le" };
+  const outputs = serialize(g).outputs.length;
+  const { graph, fps } = withMeasureBranch(g, { node: feed.source, pad: feed.sourceHandle ?? "" }, o);
+  const ser = serialize(graph);
+  const err = ser.diagnostics.find((d) => d.severity === "error");
+  if (err) return { args: [], error: err.message };
+  const args = measureOutputArgs(ser.args, o);
+  // the y4m Output must be one more, after the job's own
+  if (!args || ser.outputs.length !== outputs + 1) return { args: [], error: "Could not build the combined encode and analysis command." };
+  return { args, durationSec: ser.durationSec, fps };
 }
 
 const COPY_SRC = "__hdr10plus.copy";
