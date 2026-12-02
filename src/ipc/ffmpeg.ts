@@ -264,6 +264,12 @@ export async function openExternal(url: string): Promise<void> {
   await openUrl(url);
 }
 
+export async function pickFolder(defaultPath?: string): Promise<string | null> {
+  if (!isTauri()) return window.prompt("Folder", defaultPath || "C:/videos/");
+  const r = await open({ multiple: false, directory: true, defaultPath: defaultPath || undefined });
+  return typeof r === "string" ? r : null;
+}
+
 export async function pickSaveFile(defaultPath?: string, filters?: DialogFilter[]): Promise<string | null> {
   if (!isTauri()) return window.prompt("Save to path", defaultPath ?? "C:/videos/out.mp4");
   return (await save({ defaultPath, filters })) ?? null;

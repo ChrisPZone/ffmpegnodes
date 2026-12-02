@@ -3,6 +3,7 @@ import { useEffect, type ReactNode } from "react";
 import { PARAMS_PAD, resolveEncoder } from "../../model/encoders";
 import type { EncoderNodeData, EncoderParamsNodeData, EncoderSettings, FilterNodeData, Hdr10PlusNodeData, InputNodeData, Media, MuxerNodeData, PadDef, ParamDef, PreviewNodeData, SelectorNodeData } from "../../model/types";
 import { channelsName, describePick, selectorPick } from "../../model/selectors";
+import { outputPath } from "../../model/outputName";
 import { useShallow } from "zustand/react/shallow";
 import { thumbSize } from "../../ui/imageView";
 import { openPreview, renderPreview, usePreviews } from "../../ui/previews";
@@ -231,19 +232,21 @@ function MuxerNode({ id, data, selected }: NodeProps<AppNode>) {
     labels.set(slot.id, { label: `${media ?? "?"} ${k} · ${what}${via.hdr10plus ? " · HDR10+" : ""}${slot.language ? ` [${slot.language}]` : ""}`, media });
   }
   const inputs: PadDef[] = getPads({ id, position: { x: 0, y: 0 }, data: d }).inputs.map((p) => ({ ...p, label: labels.get(p.id)?.label ?? p.label }));
-  const fmt = resolveFormat(d);
+  const path = outputPath({ nodes: nodes as GNode[], edges }, { id, position: { x: 0, y: 0 }, data: d });
+  const fmt = resolveFormat({ format: d.format, path });
+  const missing = d.autoName ? "Wire a stream from an Input to name the file" : "Set a file name in the inspector →";
   return (
     <NodeShell
       id={id}
       title="Output"
       headerExtra={<Toggle small checked={!d.disabled} onChange={(on) => updateData(id, { disabled: !on })} label={d.disabled ? "Disabled: click to render this Output" : "Enabled: click to leave this Output out"} />}
-      subtitle={d.path ? basename(d.path) : undefined}
+      subtitle={path ? basename(path) : undefined}
       selected={selected}
       inputs={inputs}
       outputs={[]}
       inputMedia={(p) => labels.get(p.id)?.media}
     >
-      <div className="muted small">{d.disabled ? "disabled: not rendered" : fmt === "image2" ? (d.singleImage ? "single image" : "image sequence") : fmt ? `container: ${fmt}` : d.path ? "unknown container" : "Set a file name in the inspector →"}</div>
+      <div className="muted small">{d.disabled ? "disabled: not rendered" : fmt === "image2" ? (d.singleImage ? "single image" : "image sequence") : fmt ? `container: ${fmt}` : path ? "unknown container" : missing}</div>
     </NodeShell>
   );
 }

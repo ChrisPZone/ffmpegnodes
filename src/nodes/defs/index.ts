@@ -2,6 +2,7 @@
 import { describeFormat, formatFromStream } from "../../model/format";
 import {
   MEDIA_LETTER,
+  type AutoName,
   type EncoderMedia,
   type EncoderNodeData,
   type EncoderParamsNodeData,
@@ -272,10 +273,14 @@ export function newEncoderParamsData(media: EncoderMedia, codec = DEFAULT_CODEC[
   return { kind: "encparams", media, codec, params: encoderDefaults(codec, media), extra: [] };
 }
 
+export const DEFAULT_AUTO_NAME: AutoName = { dir: "", prefix: "", suffix: " recode", ext: "" };
+
+/** An Output; without a path it names its file automatically (autoName). */
 export function newMuxerData(path = ""): MuxerNodeData {
   return {
     kind: "muxer",
     path,
+    ...(path ? {} : { autoName: { ...DEFAULT_AUTO_NAME } }),
     format: "auto",
     faststart: true,
     metadata: [],

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Capabilities, EncoderParamsNodeData, FilterNodeData, GNode, Graph, InputNodeData, ProbeResult } from "../model/types";
+import type { Capabilities, EncoderParamsNodeData, FilterNodeData, GNode, Graph, InputNodeData, MuxerNodeData, ProbeResult } from "../model/types";
 import { serialize } from "../serializer";
 import { validate } from "../validation/diagnostics";
 import { negotiate } from "../validation/negotiate";
@@ -53,7 +53,7 @@ describe("recode wizard: defaults", () => {
     expect(c.video).toMatchObject({ streams: [0], codec: "libx264", gpu: false, deinterlace: false });
     expect(c.audio).toMatchObject({ streams: [1], codec: "aac" });
     expect(c.subtitles).toEqual({ streams: [4], reusable: false });
-    expect(c.output).toBe("C:/v/movie-recode.mkv");
+    expect(c.output).toBe("C:/v/movie recode.mkv");
     const cover = { ...PROBE, streams: [PROBE.streams[6], { ...PROBE.streams[0], index: 7, field_order: "tt" }] };
     expect(defaultChoices({ path: "x.mkv", probe: cover }, CAPS).video).toMatchObject({ streams: [7], deinterlace: true });
   });
@@ -62,12 +62,22 @@ describe("recode wizard: defaults", () => {
     expect(codecChoices("video", CAPS).map((c) => c.value)).toEqual(["libx264", "libx265", "h264_nvenc", "hevc_nvenc"]);
     expect(codecChoices("video", CAPS, true).map((c) => c.value)).toEqual(["h264_nvenc", "hevc_nvenc"]);
     expect(codecChoices("audio", CAPS).map((c) => c.value)).toEqual(["aac", "libopus"]);
-    expect(defaultOutputPath("D:\\a.b\\clip.final.mp4")).toBe("D:\\a.b\\clip.final-recode.mkv");
-    expect(defaultOutputPath("noext")).toBe("noext-recode.mkv");
+    expect(defaultOutputPath("D:\\a.b\\clip.final.mp4")).toBe("D:\\a.b\\clip.final recode.mkv");
+    expect(defaultOutputPath("noext")).toBe("noext recode.mkv");
   });
 });
 
 describe("recode wizard: generated graph", () => {
+  it("names the Output automatically unless a path was typed", () => {
+    const mux = (g: Graph) => ofKind(g, "muxer")[0].data as MuxerNodeData;
+    const g = buildRecodeGraph(SRC, choices(() => {}), newId);
+    expect(mux(g).autoName).toMatchObject({ dir: "", suffix: " recode", ext: "mkv" });
+    expect(serialize(g).outputs[0].path).toBe("C:/v/movie recode.mkv");
+    const typed = buildRecodeGraph(SRC, choices((c) => { c.output = "D:/out/film.mkv"; }), newId);
+    expect(mux(typed).autoName).toBeUndefined();
+    expect(mux(typed).path).toBe("D:/out/film.mkv");
+  });
+
   it("builds filters, shared parameters, encoders and copied subtitles", () => {
     const g = buildRecodeGraph(SRC, choices((c) => {
       c.video.letterbox = true;

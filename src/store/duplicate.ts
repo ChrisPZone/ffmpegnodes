@@ -20,6 +20,15 @@ export function nextFreePath(path: string, taken: Set<string>): string {
   }
 }
 
+/** " recode" → " recode-2" (next number not in `taken`), for automatic Output names. */
+export function nextFreeSuffix(suffix: string, taken: Set<string>): string {
+  const m = /^(.*?)(?:-(\d+))?$/.exec(suffix)!;
+  for (let i = Math.max(2, Number(m[2] ?? 1) + 1); ; i++) {
+    const s = `${m[1]}-${i}`;
+    if (!taken.has(s)) return s;
+  }
+}
+
 /** Deep copy without state that belongs to a running operation of the original. */
 function cloneData(d: NodeData): NodeData {
   const c = structuredClone(d);
@@ -41,11 +50,16 @@ export function duplicateNodes<N extends GNode, E extends GEdge>(
   const chosen = nodes.filter((n) => ids.includes(n.id));
   const map = new Map<string, string>();
   const taken = new Set(nodes.flatMap((n) => (n.data.kind === "muxer" ? [n.data.path] : [])));
+  const takenSuffixes = new Set(nodes.flatMap((n) => (n.data.kind === "muxer" && n.data.autoName ? [n.data.autoName.suffix] : [])));
   const clones = chosen.map((n) => {
     const id = opts.newId(n.data.kind);
     map.set(n.id, id);
     const data = cloneData(n.data);
-    if (data.kind === "muxer") {
+    if (data.kind === "muxer" && data.autoName) {
+      // the copy would get the same automatic name
+      data.autoName.suffix = nextFreeSuffix(data.autoName.suffix, takenSuffixes);
+      takenSuffixes.add(data.autoName.suffix);
+    } else if (data.kind === "muxer") {
       data.path = nextFreePath(data.path, taken);
       taken.add(data.path);
     }

@@ -465,6 +465,7 @@ button.copy {
 }
 .job-stream-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mono { font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+.auto-path { margin: 4px 0; font-family: ui-monospace, Consolas, monospace; font-size: 11px; word-break: break-all; }
 .media-chip {
   flex: none; font-size: 10px; text-transform: uppercase; letter-spacing: 0.4px; padding: 1px 6px; border-radius: 3px; color: #16181c; font-weight: 600; background: var(--media-any);
   &.media-video { background: var(--media-video); }

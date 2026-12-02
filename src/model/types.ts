@@ -255,9 +255,22 @@ export interface MuxSlot {
   tag: string;
 }
 
+/** An Output's automatic file name (see model/outputName.ts). */
+export interface AutoName {
+  /** Target folder; "" = the Input's folder. */
+  dir: string;
+  prefix: string;
+  suffix: string;
+  /** Extension without the dot; "" = mkv with video, else the Input's. */
+  ext: string;
+}
+
 export interface MuxerNodeData {
   kind: "muxer";
+  /** The manual path; kept while autoName is on. */
   path: string;
+  /** Name the file after the Input of the first stream instead of `path`. */
+  autoName?: AutoName;
   /** "auto" = infer from extension, otherwise an ffmpeg muxer name. */
   format: string;
   faststart: boolean;

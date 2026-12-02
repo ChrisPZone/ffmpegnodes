@@ -6,6 +6,7 @@ import type { EncoderNodeData, EncoderParamsNodeData, GEdge, GNode, Graph, Resol
 import { defaultParams } from "../nodes/defs/filters";
 import { PARAMS_PAD } from "../nodes/defs";
 import { resolveSelectors } from "./selectors";
+import { resolveOutputPaths } from "./outputName";
 
 export { PARAMS_PAD };
 
@@ -37,11 +38,12 @@ const RESOLVED = new WeakSet<Graph>();
 
 /**
  * The graph with every encoder's settings filled in from its parameters node (idempotent).
- * Stream Selectors are resolved first (resolveSelectors), so callers see plain Input wires.
+ * Stream Selectors are resolved first (resolveSelectors), so callers see plain Input wires,
+ * and automatic Output names are written into `path` (resolveOutputPaths).
  */
 export function resolveEncoders<G extends Graph>(input: G): G {
   if (RESOLVED.has(input)) return input;
-  const g = resolveSelectors(input);
+  const g = resolveOutputPaths(resolveSelectors(input));
   let changed = false;
   const nodes = g.nodes.map((n) => {
     if (n.data.kind !== "encoder") return n;

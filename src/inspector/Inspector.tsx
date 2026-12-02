@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { exrChannels, OUTPUT_FILTERS, pickOpenFile, pickSaveFile } from "../ipc/ffmpeg";
+import { exrChannels, OUTPUT_FILTERS, pickFolder, pickOpenFile, pickSaveFile } from "../ipc/ffmpeg";
 import { autoExrLayer, exrLayers, type ExrHeader } from "../model/exr";
 import { describeFormat, formatFromStream } from "../model/format";
 import { encoderOnGpuFrames, gpuResidency, isGpuEncoder, upstreamInput } from "../model/hw";
 import { encodersUsing, paramsNodeOf, PARAMS_PAD, resolveEncoder } from "../model/encoders";
-import type { EncoderNodeData, EncoderParamsNodeData, FilterNodeData, GNode, Hdr10PlusNodeData, InputNodeData, InputOptions, Media, MuxerNodeData, MuxSlot, NodeData, ParamDef, ParamValues, PreviewNodeData, SelectorNodeData } from "../model/types";
+import type { AutoName, EncoderNodeData, EncoderParamsNodeData, FilterNodeData, GNode, Hdr10PlusNodeData, InputNodeData, InputOptions, Media, MuxerNodeData, MuxSlot, NodeData, ParamDef, ParamValues, PreviewNodeData, SelectorNodeData } from "../model/types";
 import { channelsName, describePick, rankStreams, selectorPick } from "../model/selectors";
 import { openPreview, renderPreview, usePreviews } from "../ui/previews";
 import { PreviewTimeInput, previewTimeHelp } from "../ui/PreviewDialog";
 import { defaultFlavor, formatCommand } from "../serializer/shellQuote";
 import { CopyButton } from "../ui/CopyButton";
-import { encoderDefaults, findPad, newEncoderParamsData, nodeTitle, slotSource } from "../nodes/defs";
+import { DEFAULT_AUTO_NAME, encoderDefaults, findPad, newEncoderParamsData, nodeTitle, slotSource } from "../nodes/defs";
+import { outputPath } from "../model/outputName";
 import { ENCODERS, encoderParamDocRef, getEncoderSchema, isParamVisible, withDefaults, type EncoderParamDef } from "../nodes/defs/encoders";
 import { paramDocRef } from "../nodes/defs/filters";
 import { filterDefOf } from "../nodes/defs/generic";
@@ -18,7 +19,7 @@ import { LETTERBOX_ID } from "../model/letterbox";
 import { scanSequence, useGraph } from "../store/graph";
 import { extOf, frameFile, isImageFile, isSequencePattern, splitPath, toFramePattern, type SequenceInfo } from "../model/sequence";
 import { useDerived } from "../ui/derived";
-import { COMMON_FORMATS, isMp4Family, resolveFormat } from "../validation/compat";
+import { COMMON_FORMATS, EXT_FORMAT, isMp4Family, resolveFormat } from "../validation/compat";
 import { INPUT_DOC_DEMUXER, INPUT_DOC_OPTIONS } from "../docs/inputOptions";
 import { CliOptionHelp, EncoderHelpContent, EncoderOptionHelp, FilterHelpContent, HelpButton, OptionHelp } from "./HelpPopover";
 import { CommitText, Field, GpuSelect, KVTable, ParamField, Section, Toggle } from "./widgets";
@@ -666,12 +667,20 @@ const DISPOSITIONS = [
   { value: "0", label: "none (clear)" },
 ];
 
+/** Automatic name settings per Output, so switching to manual and back keeps them. */
+const lastAutoName = new Map<string, AutoName>();
+
 function MuxerInspector({ id, d }: { id: string; d: MuxerNodeData }) {
   const update = useUpdate<MuxerNodeData>(id);
   const caps = useGraph((s) => s.caps);
   const nodes = useGraph((s) => s.nodes);
   const edges = useGraph((s) => s.edges);
-  const fmt = resolveFormat(d);
+  const self = nodes.find((n) => n.id === id) as GNode<MuxerNodeData> | undefined;
+  const path = self ? outputPath({ nodes: nodes as GNode[], edges }, { ...self, data: d }) : d.path;
+  const fmt = resolveFormat({ format: d.format, path });
+  const auto = d.autoName;
+  if (auto) lastAutoName.set(id, auto);
+  const setAuto = (patch: Partial<AutoName>) => auto && update({ autoName: { ...auto, ...patch } });
   const formats = [...new Set([...COMMON_FORMATS, ...(caps?.muxers.map((m) => m.name) ?? [])])];
 
   const connected = d.slots.filter((s) => edges.some((e) => e.target === id && e.targetHandle === s.id));
@@ -701,20 +710,64 @@ function MuxerInspector({ id, d }: { id: string; d: MuxerNodeData }) {
         <Field label="Enabled" hint="Off: left out of the command, with the nodes that only feed it">
           <Toggle checked={!d.disabled} onChange={(on) => update({ disabled: !on })} label="Render this Output" />
         </Field>
-        <Field label="Path">
-          <CommitText value={d.path} onCommit={(path) => update({ path })} placeholder="/path/to/output.mp4 or frames_%05d.png" />
+        <Field label="Automatic name" hint="Folder, prefix, Input name, suffix and extension">
+          <Toggle
+            checked={!!auto}
+            // turning it off keeps the automatic path as a starting point when there is no manual one
+            onChange={(on) => update(on ? { autoName: lastAutoName.get(id) ?? { ...DEFAULT_AUTO_NAME } } : { autoName: undefined, path: d.path.trim() ? d.path : path })}
+            label="Name the file after the Input"
+          />
         </Field>
-        <div className="row">
-          <button
-            onClick={async () => {
-              const p = await pickSaveFile(d.path || "output.mp4", OUTPUT_FILTERS);
-              // a picked image file becomes a numbered sequence unless one still is wanted
-              if (p) update({ path: resolveFormat({ format: d.format, path: p }) === "image2" && !d.singleImage ? toFramePattern(p) : p });
-            }}
-          >
-            Browse…
-          </button>
-        </div>
+        {auto ? (
+          <>
+            <Field label="Folder">
+              <CommitText value={auto.dir} onCommit={(dir) => setAuto({ dir })} placeholder="same as the Input" />
+            </Field>
+            <div className="row">
+              <button
+                onClick={async () => {
+                  const dir = await pickFolder(auto.dir);
+                  if (dir) setAuto({ dir });
+                }}
+              >
+                Browse…
+              </button>
+              <button disabled={!auto.dir} onClick={() => setAuto({ dir: "" })}>Same as Input</button>
+            </div>
+            <Field label="Prefix">
+              <CommitText value={auto.prefix} onCommit={(prefix) => setAuto({ prefix })} />
+            </Field>
+            <Field label="Suffix">
+              <CommitText value={auto.suffix} onCommit={(suffix) => setAuto({ suffix })} />
+            </Field>
+            <Field label="Extension">
+              <select value={auto.ext} onChange={(e) => setAuto({ ext: e.target.value })}>
+                <option value="">auto (mkv with video, else the Input's)</option>
+                {Object.keys(EXT_FORMAT).map((x) => (
+                  <option key={x} value={x}>.{x}</option>
+                ))}
+              </select>
+            </Field>
+            <p className={path ? "auto-path" : "muted"}>{path || "Wire a stream from an Input to name the file."}</p>
+          </>
+        ) : (
+          <>
+            <Field label="Path">
+              <CommitText value={d.path} onCommit={(path) => update({ path })} placeholder="/path/to/output.mp4 or frames_%05d.png" />
+            </Field>
+            <div className="row">
+              <button
+                onClick={async () => {
+                  const p = await pickSaveFile(d.path || "output.mp4", OUTPUT_FILTERS);
+                  // a picked image file becomes a numbered sequence unless one still is wanted
+                  if (p) update({ path: resolveFormat({ format: d.format, path: p }) === "image2" && !d.singleImage ? toFramePattern(p) : p });
+                }}
+              >
+                Browse…
+              </button>
+            </div>
+          </>
+        )}
         <Field label="Container" hint={d.format === "auto" ? `auto → ${fmt ?? "unknown extension"}` : undefined}>
           <select value={d.format} onChange={(e) => update({ format: e.target.value })}>
             <option value="auto">auto (from extension)</option>

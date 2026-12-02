@@ -1,6 +1,7 @@
 // Recode wizard: turns a probed input file and a few choices into a complete, wired graph.
 import { ENCODERS } from "../nodes/defs/encoders";
 import {
+  DEFAULT_AUTO_NAME,
   framesPadId,
   newEncoderData,
   newEncoderParamsData,
@@ -50,7 +51,7 @@ export function codecChoices(media: EncoderMedia, caps: Capabilities | undefined
 
 export function defaultOutputPath(input: string): string {
   const m = /^(.*[\\/])?([^\\/]*?)(\.[^.\\/]*)?$/.exec(input.trim());
-  return `${m?.[1] ?? ""}${m?.[2] || "output"}-recode.mkv`;
+  return `${m?.[1] ?? ""}${m?.[2] || "output"} recode.mkv`;
 }
 
 export function defaultChoices(src: WizardSource, caps?: Capabilities): WizardChoices {
@@ -195,7 +196,9 @@ export function buildRecodeGraph(src: WizardSource, ch: WizardChoices, newId: (k
 
   // muxer; slots are appended in stream order
   const muxId = newId("muxer");
-  let mux: MuxerNodeData = newMuxerData(ch.output);
+  // the default path is the automatic name; a path typed in the wizard stays fixed
+  let mux: MuxerNodeData =
+    ch.output.trim() === defaultOutputPath(src.path) ? { ...newMuxerData(), autoName: { ...DEFAULT_AUTO_NAME, ext: "mkv" } } : newMuxerData(ch.output);
   const toMux = (source: string, sourceHandle: string) => {
     link(source, sourceHandle, muxId, mux.slots[mux.slots.length - 1].id);
     mux = normalizeMuxerSlots(mux, muxId, edges) ?? mux;
