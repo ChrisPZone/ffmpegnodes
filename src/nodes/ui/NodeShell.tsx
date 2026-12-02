@@ -79,16 +79,18 @@ export function NodeShell(props: {
   const derived = useDerived();
   const diags = derived.byNode.get(id) ?? [];
   const inactive = derived.inactive.has(id);
+  const copies = derived.copies.get(id) ?? 1;
   const errors = diags.filter((d) => d.severity === "error").length;
   const warnings = diags.filter((d) => d.severity === "warning").length;
 
   return (
-    <div className={`node ${props.media ? `node-${props.media}` : "node-neutral"} ${props.selected ? "selected" : ""} ${errors ? "has-error" : ""} ${inactive ? "inactive" : ""}`} title={inactive ? "Not rendered: only feeds disabled Outputs" : undefined}>
+    <div className={`node ${props.media ? `node-${props.media}` : "node-neutral"} ${props.selected ? "selected" : ""} ${errors ? "has-error" : ""} ${inactive ? "inactive" : ""} ${copies > 1 ? "foreach" : ""}`} title={inactive ? "Not rendered: only feeds disabled Outputs" : undefined}>
       <div className="node-header">
         <span className="node-title">{props.title}</span>
         {props.subtitle && <span className="node-subtitle">{props.subtitle}</span>}
         {errors > 0 && <span className="badge badge-error" title={diags.map((d) => d.message).join("\n")}>{errors}</span>}
         {!errors && warnings > 0 && <span className="badge badge-warning" title={diags.map((d) => d.message).join("\n")}>{warnings}</span>}
+        {copies > 1 && <span className="badge badge-copies" title={`Repeated for ${copies} streams`}>×{copies}</span>}
         {props.headerExtra && <span className="node-header-extra">{props.headerExtra}</span>}
       </div>
       {props.outputContent ?? outputs.map((p) => <PadRow key={p.id} pad={p} side="out" />)}

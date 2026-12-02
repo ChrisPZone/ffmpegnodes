@@ -899,6 +899,8 @@ function SelectorInspector({ id, d }: { id: string; d: SelectorNodeData }) {
   const g = { nodes: nodes as GNode[], edges };
   const pick = selectorPick(g, id);
   const ranked = pick.input?.data.probe ? rankStreams(d, pick.input.data.probe.streams) : [];
+  const take = d.take ?? "one";
+  const many = take !== "one";
   const triOptions = (what: string) => (
     <>
       <option value="any">Any</option>
@@ -908,7 +910,9 @@ function SelectorInspector({ id, d }: { id: string; d: SelectorNodeData }) {
   );
   return (
     <>
-      <p className="muted small">Picks one {d.media} stream of the Input by these rules, so the graph keeps working with another file. Wire the Input's <b>streams</b> pad into it.</p>
+      <p className="muted small">
+        {take === "one" ? `Picks one ${d.media} stream` : `Picks ${take === "language" ? `the best ${d.media} stream per language` : `every matching ${d.media} stream`}`} of the Input by these rules, so the graph keeps working with another file. Wire the Input's <b>streams</b> pad into it.
+      </p>
       <Field label="Languages" hint="Language codes in order of preference, e.g. eng, ger. Empty: any language.">
         <CommitText value={d.languages} placeholder="any" onCommit={(languages) => update({ languages })} />
       </Field>
@@ -945,13 +949,26 @@ function SelectorInspector({ id, d }: { id: string; d: SelectorNodeData }) {
       <Field label="Skip titles" hint="Regular expression, case-insensitive. Streams whose title matches are skipped.">
         <CommitText value={d.excludeTitle} placeholder="e.g. director|signs" onCommit={(excludeTitle) => update({ excludeTitle })} />
       </Field>
-      <Field label="Pick" hint="Best match, or the next ones (to use two streams of the same kind).">
-        <select value={d.nth} onChange={(e) => update({ nth: Number(e.target.value) })}>
-          {[0, 1, 2, 3].map((n) => (
-            <option key={n} value={n}>{n === 0 ? "Best match" : `${n + 1}${n === 1 ? "nd" : n === 2 ? "rd" : "th"} best`}</option>
-          ))}
+      <Field label="Take" hint="Several streams: everything this selector feeds is repeated for each one, and the Output gets a slot per stream.">
+        <select value={take} onChange={(e) => update({ take: e.target.value as SelectorNodeData["take"] })}>
+          <option value="one">One stream</option>
+          <option value="language">Best per language</option>
+          <option value="all">All matches</option>
         </select>
       </Field>
+      {take === "one" ? (
+        <Field label="Pick" hint="Best match, or the next ones (to use two streams of the same kind).">
+          <select value={d.nth} onChange={(e) => update({ nth: Number(e.target.value) })}>
+            {[0, 1, 2, 3].map((n) => (
+              <option key={n} value={n}>{n === 0 ? "Best match" : `${n + 1}${n === 1 ? "nd" : n === 2 ? "rd" : "th"} best`}</option>
+            ))}
+          </select>
+        </Field>
+      ) : (
+        <Field label="Max." hint="At most this many streams. 0: no limit.">
+          <input type="number" min={0} max={99} value={d.max ?? 0} onChange={(e) => update({ max: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
+        </Field>
+      )}
       <Field label="Required" hint="On: no match is an error. Off: the stream and what only it feeds are left out.">
         <Toggle checked={d.required} onChange={(required) => update({ required })} label="Required" />
       </Field>
@@ -966,7 +983,8 @@ function SelectorInspector({ id, d }: { id: string; d: SelectorNodeData }) {
         ) : (
           <ol className="selector-matches">
             {ranked.map((s) => (
-              <li key={s.index} className={s === pick.stream ? "picked" : ""}>
+              <li key={s.index} className={pick.picks.includes(s) ? "picked" : ""}>
+                {many && pick.picks.includes(s) ? <b className="pick-no">{pick.picks.indexOf(s) + 1}</b> : null}
                 {describePick(s)}
                 {s.tags?.title ? <span className="muted"> · {s.tags.title}</span> : null}
               </li>

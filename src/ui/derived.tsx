@@ -2,7 +2,7 @@
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 import type { Diagnostic, Graph } from "../model/types";
 import { inactiveNodes } from "../model/active";
-import { unpickedNodes } from "../model/selectors";
+import { forEachCopies, unpickedNodes } from "../model/selectors";
 import { serialize, type SerializeResult } from "../serializer";
 import { useGraph } from "../store/graph";
 import { validate } from "../validation/diagnostics";
@@ -18,6 +18,8 @@ export interface Derived {
   byEdge: Map<string, Diagnostic[]>;
   /** Disabled Outputs and the nodes that only feed them (drawn dimmed). */
   inactive: Set<string>;
+  /** Selectors that pick several streams, and the nodes and wires repeated per stream: how many copies. */
+  copies: Map<string, number>;
 }
 
 const Ctx = createContext<Derived | null>(null);
@@ -41,7 +43,7 @@ export function DerivedProvider({ children }: { children: ReactNode }) {
     // switched-off Outputs, and what is left out because a selector picked no stream
     const inactive = inactiveNodes(graph);
     for (const id of unpickedNodes(graph)) if (graph.nodes.find((n) => n.id === id)?.data.kind !== "selector") inactive.add(id);
-    return { graph, ser, neg, diagnostics, errors: diagnostics.filter((d) => d.severity === "error").length, byNode, byEdge, inactive };
+    return { graph, ser, neg, diagnostics, errors: diagnostics.filter((d) => d.severity === "error").length, byNode, byEdge, inactive, copies: forEachCopies(graph) };
   }, [nodes, edges, caps, gpus]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

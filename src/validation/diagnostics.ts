@@ -5,7 +5,7 @@ import { encoderOnGpuFrames, gpuResidency, isGpuEncoder, transferInto } from "..
 import type { Capabilities, Diagnostic, FilterNodeData, GNode, GpuInfo, Graph, Hdr10PlusNodeData, InputNodeData, MuxerNodeData, ResolvedEncoderData } from "../model/types";
 import { resolveEncoders } from "../model/encoders";
 import { inactiveNodes } from "../model/active";
-import { selectorDiagnostics, throughSelector } from "../model/selectors";
+import { drawnDiagnostics, forEachDiagnostics, selectorDiagnostics, throughSelector } from "../model/selectors";
 import { letterboxDiagnostics, LETTERBOX_ID } from "../model/letterbox";
 import { isSequencePattern, toFramePattern } from "../model/sequence";
 import { encoderDefaults, getPads, HDR10PLUS_FRAMES, HDR10PLUS_IN, hdr10plusCopySource, nodeTitle, PARAMS_PAD, parseInputPad } from "../nodes/defs";
@@ -31,7 +31,7 @@ const norm = (p: string) => p.trim().replace(/\\/g, "/").toLowerCase();
 
 export function validate(graph: Graph, ser: SerializeResult, neg: Negotiation, caps?: Capabilities, gpus?: GpuInfo[]): Diagnostic[] {
   const g = resolveEncoders(graph);
-  const out: Diagnostic[] = [...ser.diagnostics, ...selectorDiagnostics(graph)];
+  const out: Diagnostic[] = [...ser.diagnostics, ...selectorDiagnostics(graph), ...forEachDiagnostics(graph)];
   const nodes = new Map(g.nodes.map((n) => [n.id, n]));
   const inEdge = (id: string, pad: string) => g.edges.find((e) => e.target === id && e.targetHandle === pad);
 
@@ -214,13 +214,13 @@ export function validate(graph: Graph, ser: SerializeResult, neg: Negotiation, c
   }
   // nodes that only feed disabled Outputs don't run: their problems don't count
   const inactive = inactiveNodes(g);
-  if (!inactive.size) return dedupe(out);
+  if (!inactive.size) return dedupe(drawnDiagnostics(out));
   const edgeTarget = new Map(g.edges.map((e) => [e.id, e.target]));
   const kept = out.filter((d) => !(d.nodeId && inactive.has(d.nodeId)) && !(d.edgeId && inactive.has(edgeTarget.get(d.edgeId) ?? "")));
   for (const n of g.nodes) {
     if (n.data.kind === "muxer" && n.data.disabled) kept.push({ severity: "info", nodeId: n.id, message: "Disabled: this Output is not rendered." });
   }
-  return dedupe(kept);
+  return dedupe(drawnDiagnostics(kept));
 }
 
 /** HDR10+ node wiring and source; the codec is checked per output stream in validate(). */

@@ -353,7 +353,15 @@ export interface SelectorNodeData {
   /** Subtitles: forced and SDH (hearing impaired) streams. */
   forced: "any" | "skip" | "only";
   hearingImpaired: "any" | "skip" | "only";
-  /** 0 = the best match, 1 = the second best, … */
+  /**
+   * "one": the nth best match. "language": the best match per language (in the order of
+   * `languages`; empty = every language in the file). "all": every match, best first.
+   * Several picks repeat what the selector feeds once per stream (see resolveSelectors).
+   */
+  take?: "one" | "language" | "all";
+  /** "language" / "all": at most this many streams; 0 = no limit. */
+  max?: number;
+  /** take "one": 0 = the best match, 1 = the second best, … */
   nth: number;
   /** No match is an error; otherwise the stream and what only it feeds are left out. */
   required: boolean;

@@ -5,6 +5,7 @@ import type { EncoderNodeData, EncoderParamsNodeData, EncoderSettings, FilterNod
 import { channelsName, describePick, selectorPick } from "../../model/selectors";
 import { outputPath } from "../../model/outputName";
 import { useShallow } from "zustand/react/shallow";
+import { useDerived } from "../../ui/derived";
 import { thumbSize } from "../../ui/imageView";
 import { openPreview, renderPreview, usePreviews } from "../../ui/previews";
 import { useGraph, type AppNode } from "../../store/graph";
@@ -205,6 +206,7 @@ function MuxerNode({ id, data, selected }: NodeProps<AppNode>) {
   const updateData = useGraph((s) => s.updateData);
   const nodes = useGraph((s) => s.nodes);
   const edges = useGraph((s) => s.edges);
+  const copiesOf = useDerived().copies;
   const counters: Partial<Record<Media, number>> = {};
   const labels = new Map<string, { label: string; media?: Media }>();
   for (const slot of d.slots) {
@@ -218,7 +220,10 @@ function MuxerNode({ id, data, selected }: NodeProps<AppNode>) {
     const sel = via.selector ? nodes.find((n) => n.id === via.selector)?.data : undefined;
     const pad = findPad(src, via.edge.sourceHandle, "source");
     const media = pad?.type.media === "any" ? undefined : (pad?.type.media ?? (sel?.kind === "selector" ? sel.media : undefined));
+    // a wire repeated per stream fills that many output streams
+    const copies = copiesOf.get(e.id) ?? 1;
     const k = media ? (counters[media] = (counters[media] ?? -1) + 1) : 0;
+    if (media) counters[media]! += copies - 1;
     const what =
       src?.data.kind === "encoder"
         ? resolveEncoder({ nodes: nodes as GNode[], edges }, src as GNode<EncoderNodeData>).codec
@@ -227,7 +232,7 @@ function MuxerNode({ id, data, selected }: NodeProps<AppNode>) {
           : via.selector
             ? "no stream"
             : "?";
-    labels.set(slot.id, { label: `${media ?? "?"} ${k} · ${what}${via.hdr10plus ? " · HDR10+" : ""}${slot.language ? ` [${slot.language}]` : ""}`, media });
+    labels.set(slot.id, { label: `${media ?? "?"} ${k}${copies > 1 ? `–${k + copies - 1}` : ""} · ${what}${copies > 1 ? ` ×${copies}` : ""}${via.hdr10plus ? " · HDR10+" : ""}${slot.language ? ` [${slot.language}]` : ""}`, media });
   }
   const inputs: PadDef[] = getPads({ id, position: { x: 0, y: 0 }, data: d }).inputs.map((p) => ({ ...p, label: labels.get(p.id)?.label ?? p.label }));
   const path = outputPath({ nodes: nodes as GNode[], edges }, { id, position: { x: 0, y: 0 }, data: d });
@@ -254,16 +259,20 @@ function SelectorNode({ id, data, selected }: NodeProps<AppNode>) {
   const pads = getPads({ id, position: { x: 0, y: 0 }, data: d });
   const pick = useGraph(useShallow((s) => {
     const p = selectorPick(s as { nodes: GNode[]; edges: GEdge[] }, id);
-    return { stream: p.stream ? describePick(p.stream) : "", problem: p.problem ?? "", matches: p.matches };
+    return { stream: p.stream ? describePick(p.stream) : "", picks: p.picks.map(describePick).join("|"), count: p.picks.length, problem: p.problem ?? "", matches: p.matches };
   }));
+  const take = d.take ?? "one";
   const rules = [
     d.languages.trim() ? d.languages.trim() : "any language",
     d.media === "audio" && d.minChannels > 0 ? `≥ ${d.minChannels} ch` : "",
     d.media === "audio" && d.targetChannels > 0 ? `prefer ${channelsName(d.targetChannels)}` : "",
     d.media === "subtitle" && d.forced !== "any" ? (d.forced === "only" ? "forced only" : "no forced") : "",
     d.media === "subtitle" && d.hearingImpaired !== "any" ? (d.hearingImpaired === "only" ? "SDH only" : "no SDH") : "",
-    d.nth > 0 ? `${ordinal(d.nth + 1)} best` : "",
+    take === "one" && d.nth > 0 ? `${ordinal(d.nth + 1)} best` : "",
+    take === "language" ? "best per language" : take === "all" ? "all" : "",
+    take !== "one" && (d.max ?? 0) > 0 ? `max. ${d.max}` : "",
   ].filter(Boolean);
+  const picks = pick.picks ? pick.picks.split("|") : [];
   const result =
     pick.stream ||
     (pick.problem === "unwired" ? "connect an Input" : pick.problem === "noprobe" ? "no file yet" : d.required ? "no match" : "no match: left out");
@@ -271,9 +280,18 @@ function SelectorNode({ id, data, selected }: NodeProps<AppNode>) {
     <NodeShell id={id} title={nodeTitle(d)} media={d.media} selected={selected} inputs={pads.inputs} outputs={pads.outputs}>
       <div className="face">
         <div className="face-row muted small">{rules.join(" · ")}</div>
-        <div className={`face-row ${pick.stream ? "" : d.required && pick.problem === "nomatch" ? "error-text" : "muted"}`} title={pick.matches ? `${pick.matches} matching` : undefined}>
-          → <b>{result}</b>
-        </div>
+        {picks.length > 1 ? (
+          <>
+            {picks.slice(0, 3).map((p) => (
+              <div key={p} className="face-row">→ <b>{p}</b></div>
+            ))}
+            {picks.length > 3 && <div className="face-row muted small">+{picks.length - 3} more</div>}
+          </>
+        ) : (
+          <div className={`face-row ${pick.stream ? "" : d.required && pick.problem === "nomatch" ? "error-text" : "muted"}`} title={pick.matches ? `${pick.matches} matching` : undefined}>
+            → <b>{result}</b>
+          </div>
+        )}
       </div>
     </NodeShell>
   );

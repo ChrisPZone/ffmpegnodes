@@ -301,6 +301,8 @@ export function newSelectorData(media: EncoderMedia): SelectorNodeData {
     excludeTitle: "",
     forced: "skip",
     hearingImpaired: "any",
+    take: "one",
+    max: 0,
     nth: 0,
     required: media === "video",
   };

@@ -8,11 +8,13 @@ import {
   newFilterData,
   newInputData,
   newMuxerData,
+  newSelectorData,
   normalizeMuxerSlots,
   packetsPadId,
   PARAMS_PAD,
 } from "../nodes/defs";
 import type { Capabilities, EncoderMedia, GEdge, GNode, Graph, MuxerNodeData, NodeData, ProbeResult, StreamInfo } from "../model/types";
+import { audioSelectorFor, SELECTOR_FRAMES, SELECTOR_IN, SELECTOR_PACKETS, STREAMS_PAD, subtitleSelectorFor } from "../model/selectors";
 import { insertSelectors } from "../store/addSelectors";
 
 export const COPY = "copy";
@@ -147,6 +149,10 @@ export function buildRecodeGraph(src: WizardSource, ch: WizardChoices, newId: (k
   const movText = needsMovText(ch.output);
   const sEnc = movText ? sAll.filter(isTextSubtitle) : [];
   const sCopy = movText ? [] : sAll;
+  // reusable audio: one selector that takes the best stream per ticked language, and one chain that is
+  // repeated per language; streams without a language or with the same one keep a selector each
+  const aGroup = ch.audio.reusable ? audioSelectorFor(aSel, newSelectorData("audio")) : undefined;
+  const aRows = aGroup ? aSel.slice(0, 1) : aSel;
 
   // rows: one per encoded stream, video then audio then subtitles
   const rows: Row[] = [];
@@ -163,7 +169,7 @@ export function buildRecodeGraph(src: WizardSource, ch: WizardChoices, newId: (k
   };
   if (ch.video.codec !== COPY) addRows("video", vSel, () => videoChain(ch.video));
   // reusable audio: another file may have surround audio, so the downmix is always added
-  if (ch.audio.codec !== COPY) addRows("audio", aSel, (s) => audioChain(ch.audio, ch.audio.reusable ? undefined : s.channels));
+  if (ch.audio.codec !== COPY) addRows("audio", aRows, (s) => audioChain(ch.audio, ch.audio.reusable ? undefined : s.channels));
   addRows("subtitle", sEnc, () => []);
   const totalH = Math.max(y, 160);
 
@@ -221,14 +227,20 @@ export function buildRecodeGraph(src: WizardSource, ch: WizardChoices, newId: (k
     encoded.set(r.stream.index, enc);
   }
 
+  // reusable copied subtitles: one selector that takes all streams like the ticked ones, one slot
+  const subsSelector = ch.subtitles.reusable && sCopy.length ? newId("selector") : undefined;
+  if (subsSelector) link(inId, STREAMS_PAD, subsSelector, SELECTOR_IN);
+
   // Output slots: video, audio, subtitles; each either encoded or copied
-  const order = [...vSel, ...aSel, ...sEnc, ...sCopy];
+  const order = [...vSel, ...aRows, ...sEnc, ...(subsSelector ? [] : sCopy)];
   for (const s of order) {
     const enc = encoded.get(s.index);
     if (enc) toMux(enc, "out");
     else toMux(inId, packetsPadId(s.index));
   }
-  nodes.push({ id: muxId, position: { x: outX, y: Math.round(totalH / 2 - LAYOUT.outputH(order.length) / 2) }, data: mux });
+  if (subsSelector) toMux(subsSelector, SELECTOR_PACKETS);
+  const slotCount = order.length + (subsSelector ? 1 : 0);
+  nodes.push({ id: muxId, position: { x: outX, y: Math.round(totalH / 2 - LAYOUT.outputH(slotCount) / 2) }, data: mux });
   if (!anyReusable) return { nodes, edges };
 
   // selectors in the Input's old place: next to their encoder row, copied streams below the rows
@@ -241,6 +253,23 @@ export function buildRecodeGraph(src: WizardSource, ch: WizardChoices, newId: (k
     below += LAYOUT.rowH[s.codec_type as EncoderMedia] ?? 150;
     return p;
   };
-  const r = insertSelectors(nodes, edges, inId, newId, { only: reusable, place, moveInput: false });
+  let wired = edges;
+  if (aGroup) {
+    const id = newId("selector");
+    const rep = aRows[0];
+    nodes.push({ id, position: place(rep), data: aGroup });
+    wired = edges.map((e) =>
+      e.source !== inId ? e
+      : e.sourceHandle === framesPadId(rep.index) ? { ...e, id: `e-${id}.${SELECTOR_FRAMES}-${e.target}.${e.targetHandle}`, source: id, sourceHandle: SELECTOR_FRAMES }
+      : e.sourceHandle === packetsPadId(rep.index) ? { ...e, id: `e-${id}.${SELECTOR_PACKETS}-${e.target}.${e.targetHandle}`, source: id, sourceHandle: SELECTOR_PACKETS }
+      : e,
+    );
+    wired.push({ id: `e-${inId}.${STREAMS_PAD}-${id}.${SELECTOR_IN}`, source: inId, sourceHandle: STREAMS_PAD, target: id, targetHandle: SELECTOR_IN });
+  }
+  const only = (s: StreamInfo) => reusable(s) && !(aGroup && s.codec_type === "audio");
+  const r = insertSelectors(nodes, wired, inId, newId, { only, place, moveInput: false });
+  if (subsSelector) {
+    r.nodes.push({ id: subsSelector, position: { x: LAYOUT.inputX, y: below }, data: subtitleSelectorFor(sCopy, newSelectorData("subtitle")) });
+  }
   return { nodes: r.nodes, edges: r.edges };
 }

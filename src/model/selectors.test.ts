@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { GEdge, GNode, Graph, ProbeResult, SelectorNodeData, StreamInfo } from "./types";
-import { newInputData, newMuxerData, newSelectorData, normalizeMuxerSlots, slotSource } from "../nodes/defs";
+import type { GEdge, GNode, Graph, MuxerNodeData, ProbeResult, SelectorNodeData, StreamInfo } from "./types";
+import { newHdr10PlusData, newInputData, newMuxerData, newPreviewData, newSelectorData, normalizeMuxerSlots, slotSource } from "../nodes/defs";
 import { serialize } from "../serializer";
 import { encoder, pushNode } from "../test/fixtures";
 import { validate } from "../validation/diagnostics";
@@ -8,7 +8,12 @@ import { negotiate } from "../validation/negotiate";
 import { letterboxSource } from "./letterbox";
 import { insertSelectors } from "../store/addSelectors";
 import {
+  drawnDiagnostics,
+  forEachCopies,
+  forEachDiagnostics,
+  forEachGroup,
   parseLanguages,
+  pickStreams,
   rankStreams,
   resolveSelectors,
   SELECTOR_FRAMES,
@@ -270,5 +275,94 @@ describe("insertSelectors", () => {
     expect(both.after).toContain("-map 0:a:0 -c:a:0 copy -map 0:a:1 -c:a:1 copy");
     // stereo: prefer stereo, no channel minimum
     expect(remuxGraph(["p3"]).sels).toMatchObject([{ minChannels: 0, targetChannels: 2, nth: 0 }]);
+  });
+});
+
+describe("for-each groups (a selector that picks several streams)", () => {
+  const take = (d: SelectorNodeData, probe = MOVIE) => pickStreams(d, probe.streams).map((s) => s.index);
+  const maps = (g: Graph, media: string) => [...serialize(g).args.join(" ").matchAll(new RegExp(String.raw`-map 0:${media}:(\d+)`, "g"))].map((m) => Number(m[1]));
+  const setSel = (g: Graph, id: string, patch: Partial<SelectorNodeData>) => {
+    const n = g.nodes.find((x) => x.id === id)!;
+    n.data = { ...(n.data as SelectorNodeData), ...patch };
+    return g;
+  };
+
+  it("picks one, the best per language, or all matches", () => {
+    expect(take(sel("audio", { languages: "ger, eng", nth: 1 }))).toEqual([7]);
+    expect(take(sel("audio", { take: "language", languages: "eng, ger" }))).toEqual([3, 6]);
+    expect(take(sel("audio", { take: "language", languages: "ger, eng" }))).toEqual([6, 3]);
+    // no languages listed: every language in the order it first appears
+    expect(take(sel("audio", { take: "language" }))).toEqual([3, 6]);
+    expect(take(sel("subtitle", { take: "language", languages: "eng, spa", hearingImpaired: "skip" }))).toEqual([8, 11]);
+    expect(take(sel("subtitle", { take: "all" }))).toEqual([10, 11, 8]);
+    expect(take(sel("subtitle", { take: "all", max: 2 }))).toEqual([10, 11]);
+    // projects saved before "take" existed pick one stream
+    const old = sel("audio");
+    delete old.take;
+    expect(take(old)).toEqual([3]);
+  });
+
+  it("copies every picked subtitle stream into its own slot, in pick order", () => {
+    const g = setSel(movieGraph(MOVIE), "ss", { take: "all", languages: "" });
+    const mux = g.nodes.find((n) => n.id === "out")!.data as MuxerNodeData;
+    const slot = g.edges.find((e) => e.source === "ss")!.targetHandle!;
+    mux.slots = mux.slots.map((s) => (s.id === slot ? { ...s, disposition: "default" } : s));
+    expect(maps(g, "s")).toEqual([2, 3, 0]); // #10, #11, #8
+    const a = serialize(g).args.join(" ");
+    expect(a).toContain("-disposition:s:0 default");
+    expect(a).toContain("-disposition:s:1 0");
+    expect(a).toContain("-disposition:s:2 0");
+    const r = resolveSelectors(g);
+    const slots = (r.nodes.find((n) => n.id === "out")!.data as MuxerNodeData).slots.map((s) => s.id);
+    expect(slots.slice(slots.indexOf(slot), slots.indexOf(slot) + 3)).toEqual([slot, `${slot}~1`, `${slot}~2`]);
+    expect(resolveSelectors(r)).toBe(r);
+    expect(forEachCopies(g).get("ss")).toBe(3);
+  });
+
+  it("repeats an encode chain per stream and shares its parameters node", () => {
+    const g = setSel(movieGraph(MOVIE), "sa", { take: "language", languages: "eng, ger", minChannels: 0 });
+    expect(maps(g, "a")).toEqual([1, 4]); // #3 eng truehd, #6 ger eac3
+    const a = serialize(g).args.join(" ");
+    expect(a).toContain("-c:a:0 aac");
+    expect(a).toContain("-c:a:1 aac");
+    const r = resolveSelectors(g);
+    expect(r.nodes.map((n) => n.id)).toContain("aenc~1");
+    expect(r.nodes.map((n) => n.id)).not.toContain("aenc.params~1");
+    expect(r.edges.find((e) => e.target === "aenc~1" && e.targetHandle === "params")?.source).toBe("aenc.params");
+    // the copies' problems land on the drawn nodes
+    const diags = validate(g, serialize(g), negotiate(g));
+    expect(diags.some((d) => d.nodeId?.includes("~") || d.edgeId?.includes("~"))).toBe(false);
+  });
+
+  it("leaves the group out when nothing matches", () => {
+    const g = setSel(movieGraph(MOVIE), "sa", { take: "all", languages: "jpn" });
+    expect(resolveSelectors(g).nodes.some((n) => n.id.startsWith("aenc"))).toBe(false);
+    expect(serialize(g).args.join(" ")).not.toContain("aac");
+  });
+
+  it("does not repeat Previews, and reports streams joined from outside and HDR10+", () => {
+    const g = setSel(movieGraph(MOVIE), "sa", { take: "all" });
+    g.nodes.push({ id: "pv", position: { x: 0, y: 0 }, data: newPreviewData() });
+    g.edges.push({ id: "pvw", source: "sa", sourceHandle: SELECTOR_FRAMES, target: "pv", targetHandle: "in" });
+    g.edges.push({ id: "join", source: "in", sourceHandle: "f2", target: "aenc", targetHandle: "in2" });
+    const grp = forEachGroup(g, "sa");
+    expect(grp.nodes.has("pv")).toBe(false);
+    expect(grp.outside.map((e) => e.id)).toEqual(["join"]);
+    expect(forEachDiagnostics(g)).toMatchObject([{ severity: "error", nodeId: "aenc", edgeId: "join" }]);
+    g.nodes.push({ id: "h", position: { x: 0, y: 0 }, data: newHdr10PlusData() });
+    g.edges.push({ id: "toh", source: "aenc", sourceHandle: "out", target: "h", targetHandle: "in" });
+    expect(forEachDiagnostics(g).some((d) => d.nodeId === "h" && d.severity === "error")).toBe(true);
+  });
+
+  it("moves diagnostics from copies to the drawn node", () => {
+    const out = drawnDiagnostics([
+      { severity: "warning", nodeId: "aenc", message: "A" },
+      { severity: "warning", nodeId: "aenc~1", message: "A" },
+      { severity: "error", nodeId: "aenc~2", edgeId: "e3~2", message: "B", fix: { label: "x", nodeId: "aenc.params", patch: {} } },
+    ]);
+    expect(out).toEqual([
+      { severity: "warning", nodeId: "aenc", message: "A" },
+      { severity: "error", nodeId: "aenc", edgeId: "e3", message: "B (stream 3)", fix: { label: "x", nodeId: "aenc.params", patch: {} } },
+    ]);
   });
 });

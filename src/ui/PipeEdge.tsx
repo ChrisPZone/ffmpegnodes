@@ -18,10 +18,14 @@ export function PipeEdgeView(props: EdgeProps<PipeEdge>) {
   const media = data?.media ?? "any";
   const domain = data?.domain ?? "frames";
   // wires into a disabled Output, or into nodes that only feed one
-  const inactive = useDerived().inactive.has(props.target);
+  const derived = useDerived();
+  const inactive = derived.inactive.has(props.target);
+  // repeated per stream by a selector that picks several: drawn doubled
+  const copies = derived.copies.get(props.id) ?? 1;
   const text = [data?.label, data?.conversion ? `⚠ ${data.conversion}` : ""].filter(Boolean).join("  ");
   return (
     <>
+      {copies > 1 && <path d={path} transform="translate(0 4)" className={`react-flow__edge-path pipe pipe-copy media-${media} ${domain}`} />}
       <BaseEdge
         path={path}
         markerEnd={markerEnd}

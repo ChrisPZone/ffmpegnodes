@@ -206,7 +206,7 @@ describe("recode wizard: reusable streams", () => {
     const g = buildRecodeGraph(SRC, choices((c) => { pick(c); reusable(c); }), newId);
     expect(check(g)).toBe(check(plain));
     const sel = ofKind(g, "selector").map((n) => n.data as SelectorNodeData);
-    expect(sel.map((d) => [d.media, d.languages])).toEqual([["video", ""], ["audio", "eng"], ["audio", "ger"], ["subtitle", "eng"]]);
+    expect(sel.map((d) => [d.media, d.take, d.languages])).toEqual([["audio", "language", "eng, ger"], ["video", "one", ""], ["subtitle", "all", "eng"]]);
     // only the streams pad is wired straight from the Input
     const input = ofKind(g, "input")[0];
     expect(new Set(g.edges.filter((e) => e.source === input.id).map((e) => e.sourceHandle))).toEqual(new Set(["streams"]));
@@ -231,5 +231,50 @@ describe("recode wizard: reusable streams", () => {
     const pick = (c: WizardChoices) => { c.audio.streams = [2]; c.audio.downmix = true; };
     expect(filters(buildRecodeGraph(SRC, choices(pick), newId))).toEqual([]);
     expect(filters(buildRecodeGraph(SRC, choices((c) => { pick(c); c.audio.reusable = true; }), newId))).toEqual(["pan"]);
+  });
+
+  it("takes reusable audio with one best-per-language selector and one chain", () => {
+    const pick = (c: WizardChoices) => { c.audio.streams = [1, 2]; c.audio.downmix = true; c.audio.reusable = true; c.subtitles.streams = []; };
+    const g = buildRecodeGraph(SRC, choices(pick), newId);
+    expect(ofKind(g, "selector").map((n) => n.data)).toMatchObject([{ media: "audio", take: "language", languages: "eng, ger", minChannels: 0, targetChannels: 6 }]);
+    expect(filters(g)).toEqual(["pan"]);
+    expect(ofKind(g, "encoder")).toHaveLength(2); // video + one audio
+    const a = check(g);
+    expect(a).toContain("-c:a:1 aac");
+    expect(a).not.toContain("-c:a:2");
+    // a file with a third language: still only the ticked ones
+    const input = ofKind(g, "input")[0] as GNode<InputNodeData>;
+    input.data = { ...input.data, probe: { ...PROBE, streams: [...PROBE.streams, { index: 7, codec_type: "audio", codec_name: "ac3", channels: 2, tags: { language: "fre" } }] } };
+    expect(check(g)).not.toContain("-c:a:2");
+    // copied audio goes through the same kind of selector
+    const copy = buildRecodeGraph(SRC, choices((c) => { pick(c); c.audio.codec = COPY; }), newId);
+    expect(ofKind(copy, "selector").map((n) => (n.data as SelectorNodeData).take)).toEqual(["language"]);
+    expect(check(copy)).toContain("-map 0:a:1 -c:a:1 copy");
+  });
+
+  it("keeps a selector per audio stream when one has no language", () => {
+    const g = buildRecodeGraph(SRC, choices((c) => { c.audio.streams = [1, 3]; c.audio.reusable = true; }), newId);
+    expect(ofKind(g, "selector").map((n) => (n.data as SelectorNodeData).take)).toEqual(["one", "one"]);
+  });
+
+  it("copies reusable subtitles with one selector that takes all streams like the ticked ones", () => {
+    const subs = (g: Graph) => ofKind(g, "selector").map((n) => n.data as SelectorNodeData).filter((d) => d.media === "subtitle");
+    const g = buildRecodeGraph(SRC, choices((c) => { c.subtitles.streams = [4]; c.subtitles.reusable = true; }), newId);
+    expect(subs(g)).toMatchObject([{ take: "all", languages: "eng", forced: "skip", hearingImpaired: "skip" }]);
+    expect(check(g)).toContain("-map 0:s:0 -c:s:0 copy");
+    // a file with three English subtitle tracks: all three are copied, each into its own slot
+    const input = ofKind(g, "input")[0] as GNode<InputNodeData>;
+    const more: ProbeResult = {
+      ...PROBE,
+      streams: [...PROBE.streams, { index: 7, codec_type: "subtitle", codec_name: "ass", tags: { language: "eng" } }, { index: 8, codec_type: "subtitle", codec_name: "subrip", tags: { language: "eng" } }],
+    };
+    input.data = { ...input.data, probe: more };
+    const a = check(g);
+    expect(a).toContain("-c:s:2 copy");
+    expect(a).not.toContain("-c:s:3");
+    // a ticked stream without a language: any language
+    const both = buildRecodeGraph(SRC, choices((c) => { c.subtitles.streams = [4, 5]; c.subtitles.reusable = true; }), newId);
+    expect(subs(both)).toMatchObject([{ take: "all", languages: "" }]);
+    expect(check(both)).toContain("-c:s:1 copy");
   });
 });

@@ -10,7 +10,7 @@
 Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single ffmpeg command from the graph, checks it for problems, and runs it with live progress.
 
 - Multiple inputs and outputs, stream copy, per-stream language, title and disposition
-- Stream Selectors: pick streams by rule (language, channels, forced/SDH …), so one graph works for many source files
+- Stream Selectors: pick streams by rule (language, channels, forced/SDH …), so one graph works for many source files; one selector can pick several streams and repeat its chain for each
 - 500+ filter nodes: a curated set with friendly settings, plus every filter in your ffmpeg build
 - Encoder presets: x264, x265, SVT-AV1, VP9, ProRes and NVIDIA NVENC (H.264, HEVC, AV1); AAC, Opus, MP3, AC-3/E-AC-3, FLAC, ALAC and PCM
 - One parameters node can feed many encoders, e.g. five audio tracks with the same settings
@@ -65,9 +65,10 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
   - **Input file:** probed with ffprobe. It has one frames pad and one packets pad per stream, labelled with codec, size or channels, and language.
     - **Image sequences:** pick one numbered image (e.g. `shot_1001.exr`) and choose "Use sequence". The pattern (`shot_%04d.exr`), first and last frame and any missing frames are found in its folder. Frame rate, start number, pattern type and loop are set on the Input and also passed to ffprobe.
     - **EXR layers:** for a multi-layer EXR, pick the layer to read (e.g. `diffuse`, `specular`) from the list of layers in the file.
-  - **Stream Selectors (video / audio / subtitle):** pick one stream of an Input by rule instead of by its number, so a graph keeps working when you swap the source file. Wire the Input's *streams* pad into a selector and use its *frames* or *packets* pad like an Input stream.
+  - **Stream Selectors (video / audio / subtitle):** pick a stream of an Input by rule instead of by its number, so a graph keeps working when you swap the source file. Wire the Input's *streams* pad into a selector and use its *frames* or *packets* pad like an Input stream.
     - **Rules:** languages in order of preference (e.g. `eng, ger`), min. channels, a preferred layout (stereo, 5.1, 7.1), skip commentary, forced and SDH subtitles, skip titles matching a pattern, and "best" / "2nd best" ….
     - **Best match:** language order first, then resolution for video; for audio the channel layout, then codec (lossless > DTS > E-AC-3 > AC-3 > others) and bitrate; for subtitles the default flag and text before image subtitles. The Inspector lists the matching streams in this order and marks the one picked.
+    - **Several streams:** *Take* picks one stream, the best one per language, or all matches (with an optional maximum). Everything the selector feeds is then repeated for each stream, and the Output gets a slot per stream. Draw it once, e.g. selector → downmix → AAC → Output, and a file with English, German and Spanish audio gets three AAC streams. The selector and the repeated nodes show ×N. A repeated chain can't take a second stream from outside.
     - **No match:** a required selector shows an error. Otherwise the stream and the nodes that only it feeds are left out of the command and dimmed.
     - **Use selectors:** right-click an Input to put every wired stream behind a selector. Video and subtitle selectors pick the same stream. Audio selectors ask for the layout you encode to: a 5.1 or bigger stream becomes "min. 6 channels, prefer 5.1", so an existing 5.1 in the same language is picked over a 7.1.4.
   - **Filters:**
@@ -99,7 +100,7 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
   3. Choose audio streams, filters and codec.
   4. Choose subtitle streams.
 
-  The stream lists have All / None / Invert. *Reusable* on each step puts the streams behind Stream Selectors, so the graph also works with other files; the wizard remembers this choice. It then builds the complete, wired graph in tidy columns: Input → (selectors →) filters → parameters → encoders → Output.
+  The stream lists have All / None / Invert. *Reusable* on each step puts the streams behind Stream Selectors, so the graph also works with other files; reusable audio uses one selector that takes the best stream per ticked language through one chain, and reusable subtitles use one selector that copies every subtitle stream like the ticked ones. The wizard remembers this choice. It then builds the complete, wired graph in tidy columns: Input → (selectors →) filters → parameters → encoders → Output.
 - **Editing:**
   - **Quick-add:** press Tab or double-click the canvas, or drop a wire on empty space to add a node that is already connected.
   - **Duplicate:** Ctrl+D copies the selected nodes with their settings. Ctrl+Shift+D also copies their incoming wires.

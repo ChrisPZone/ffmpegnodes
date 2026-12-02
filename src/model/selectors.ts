@@ -3,7 +3,7 @@
 // so every selector wire comes straight from the Input stream it picked; the rest of the
 // app (serializer, negotiation, GPU residency, devices) never sees a selector.
 // Pure; no imports from nodes/defs (they import from here).
-import type { Diagnostic, GEdge, GNode, Graph, InputNodeData, SelectorNodeData, StreamInfo } from "./types";
+import type { Diagnostic, GEdge, GNode, Graph, InputNodeData, MuxerNodeData, SelectorNodeData, StreamInfo } from "./types";
 
 /** The Input's pad that offers all its streams to selectors. */
 export const STREAMS_PAD = "streams";
@@ -73,7 +73,12 @@ function titleRegex(src: string): RegExp | undefined {
   }
 }
 
-const triState = (v: SelectorNodeData["forced"], on: boolean) => v === "any" || (v === "only" ? on : !on);
+/** Forced subtitles: by disposition or "forced" in the title. */
+export const isForcedSub = (s: StreamInfo) => flag(s, "forced") || /forced/i.test(titleOf(s));
+/** Subtitles for the deaf and hard of hearing: by disposition or "SDH" in the title. */
+export const isSdhSub = (s: StreamInfo) => flag(s, "hearing_impaired") || /\bsdh\b/i.test(titleOf(s));
+
+const triState =(v: SelectorNodeData["forced"], on: boolean) => v === "any" || (v === "only" ? on : !on);
 
 /** Does a stream pass the selector's filters? */
 export function streamMatches(d: SelectorNodeData, s: StreamInfo): boolean {
@@ -86,8 +91,8 @@ export function streamMatches(d: SelectorNodeData, s: StreamInfo): boolean {
   const re = titleRegex(d.excludeTitle);
   if (re && re.test(titleOf(s))) return false;
   if (d.media === "subtitle") {
-    if (!triState(d.forced, flag(s, "forced") || /forced/i.test(titleOf(s)))) return false;
-    if (!triState(d.hearingImpaired, flag(s, "hearing_impaired") || /\bsdh\b/i.test(titleOf(s)))) return false;
+    if (!triState(d.forced, isForcedSub(s))) return false;
+    if (!triState(d.hearingImpaired, isSdhSub(s))) return false;
   }
   return true;
 }
@@ -135,26 +140,47 @@ export function rankStreams(d: SelectorNodeData, streams: StreamInfo[]): StreamI
 
 export interface SelectorPick {
   input?: GNode<InputNodeData>;
-  /** The stream picked, if any. */
+  /** The stream picked, if any (the first one when it picks several). */
   stream?: StreamInfo;
+  /** Every stream picked, in output order (see SelectorNodeData.take). */
+  picks: StreamInfo[];
   /** Number of streams that passed the filters. */
   matches: number;
   /** Why nothing was picked. */
   problem?: "unwired" | "noprobe" | "nomatch";
 }
 
-/** The Input wired to a selector, and the stream its rules pick from that Input's probe. */
+/** Does this selector pick (possibly) several streams? */
+export const takesSeveral = (d: SelectorNodeData) => (d.take ?? "one") !== "one";
+
+/** The streams a selector's rules pick from a probe, in output order. */
+export function pickStreams(d: SelectorNodeData, streams: StreamInfo[]): StreamInfo[] {
+  const ranked = rankStreams(d, streams);
+  const take = d.take ?? "one";
+  if (take === "one") {
+    const s = ranked[Math.max(0, Math.round(d.nth || 0))];
+    return s ? [s] : [];
+  }
+  const max = d.max && d.max > 0 ? Math.round(d.max) : Infinity;
+  if (take === "all") return ranked.slice(0, max);
+  // best per language: the listed order, else the order languages first appear in the file
+  const listed = parseLanguages(d.languages);
+  const langs = listed.length ? listed : [...new Set(streams.filter((s) => streamMatches(d, s)).map(streamLang))];
+  return langs.flatMap((l) => ranked.find((s) => streamLang(s) === l) ?? []).slice(0, max);
+}
+
+/** The Input wired to a selector, and the streams its rules pick from that Input's probe. */
 export function selectorPick(g: { nodes: GNode[]; edges: GEdge[] }, selectorId: string): SelectorPick {
   const sel = g.nodes.find((n) => n.id === selectorId);
   const e = g.edges.find((x) => x.target === selectorId && x.targetHandle === SELECTOR_IN);
   const src = e && g.nodes.find((n) => n.id === e.source);
-  if (sel?.data.kind !== "selector" || src?.data.kind !== "input") return { matches: 0, problem: "unwired" };
+  if (sel?.data.kind !== "selector" || src?.data.kind !== "input") return { picks: [], matches: 0, problem: "unwired" };
   const input = src as GNode<InputNodeData>;
   const streams = input.data.probe?.streams;
-  if (!streams) return { input, matches: 0, problem: "noprobe" };
-  const ranked = rankStreams(sel.data, streams);
-  const stream = ranked[Math.max(0, Math.round(sel.data.nth || 0))];
-  return { input, stream, matches: ranked.length, problem: stream ? undefined : "nomatch" };
+  if (!streams) return { input, picks: [], matches: 0, problem: "noprobe" };
+  const picks = pickStreams(sel.data, streams);
+  const matches = streams.filter((s) => streamMatches(sel.data as SelectorNodeData, s)).length;
+  return { input, stream: picks[0], picks, matches, problem: picks.length ? undefined : "nomatch" };
 }
 
 /** One line for the node face and Inspector: "#1 eng truehd 7.1". */
@@ -220,11 +246,146 @@ export function unpickedNodes(g: { nodes: GNode[]; edges: GEdge[] }): Set<string
   return dead;
 }
 
+// ---------------------------------------------------------------- for-each groups
+
+/** Ids of repeated nodes, wires and Output slots are `<drawn id>~<k>` (k ≥ 1); ids never contain "~". */
+export const COPY_SEP = "~";
+
+/** The drawn node / wire / slot id behind a copy's id. */
+export function drawnId(id: string): string {
+  const i = id.indexOf(COPY_SEP);
+  return i < 0 ? id : id.slice(0, i);
+}
+
+/** Which copy an id belongs to: 0 for drawn ids. */
+export function copyIndex(id: string): number {
+  const i = id.indexOf(COPY_SEP);
+  return i < 0 ? 0 : Number(id.slice(i + 1)) || 0;
+}
+
+export interface ForEachGroup {
+  /** Nodes repeated per picked stream (never Outputs, Previews or parameters nodes). */
+  nodes: Set<string>;
+  /** Wires repeated with them: from the selector, inside the group, and into Outputs. */
+  edges: Set<string>;
+  /** Parameters wires into group encoders: repeated, but the parameters node is shared. */
+  params: Set<string>;
+  /** Wires from outside into a group node: a for-each chain can't join another stream. */
+  outside: GEdge[];
+}
+
+const PARAMS_HANDLE = "params";
+
+/** What a multi-pick selector feeds, up to the Outputs: the part repeated per picked stream. */
+export function forEachGroup(g: { nodes: GNode[]; edges: GEdge[] }, selectorId: string): ForEachGroup {
+  const kind = new Map(g.nodes.map((n) => [n.id, n.data.kind]));
+  const group: ForEachGroup = { nodes: new Set(), edges: new Set(), params: new Set(), outside: [] };
+  const from = new Set([selectorId]);
+  for (const queue = [selectorId]; queue.length; ) {
+    const id = queue.shift()!;
+    for (const e of g.edges) {
+      if (e.source !== id) continue;
+      const k = kind.get(e.target);
+      if (k === "preview" || k === undefined) continue;
+      group.edges.add(e.id);
+      if (k === "muxer" || group.nodes.has(e.target)) continue;
+      group.nodes.add(e.target);
+      from.add(e.target);
+      queue.push(e.target);
+    }
+  }
+  for (const e of g.edges) {
+    if (!group.nodes.has(e.target) || from.has(e.source)) continue;
+    if (e.targetHandle === PARAMS_HANDLE) group.params.add(e.id);
+    else group.outside.push(e);
+  }
+  return group;
+}
+
+/** How many copies each drawn node or wire of a for-each group has (only groups with 2+ picks). */
+export function forEachCopies(g: { nodes: GNode[]; edges: GEdge[] }): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const n of g.nodes) {
+    if (n.data.kind !== "selector" || !takesSeveral(n.data)) continue;
+    const count = selectorPick(g, n.id).picks.length;
+    if (count < 2) continue;
+    out.set(n.id, count);
+    const grp = forEachGroup(g, n.id);
+    for (const id of [...grp.nodes, ...grp.edges]) out.set(id, count);
+  }
+  return out;
+}
+
+/** "default" only stays on the first copy of a stream. */
+function withoutDefault(disposition: string): string {
+  if (!disposition.split("+").includes("default")) return disposition;
+  return disposition.split("+").filter((x) => x !== "default").join("+") || "0";
+}
+
+/**
+ * Repeats every multi-pick selector's group once per extra picked stream. Copy k's wires from the
+ * selector come straight from the Input pad of pick k; copy 0 keeps the drawn ids and is resolved
+ * like a single-pick selector. Each Output slot the group feeds gets copy slots right after it.
+ */
+function expandForEach<G extends Graph>(g: G): G {
+  let nodes = g.nodes;
+  let edges = g.edges;
+  for (const sel of g.nodes) {
+    if (sel.data.kind !== "selector" || !takesSeveral(sel.data)) continue;
+    const pick = selectorPick(g, sel.id);
+    if (!pick.input || pick.picks.length < 2) continue;
+    const grp = forEachGroup(g, sel.id);
+    const copyId = (id: string, k: number) => `${id}${COPY_SEP}${k}`;
+    const extraNodes: GNode[] = [];
+    const extraEdges: GEdge[] = [];
+    const slotCopies = new Map<string, Map<string, number>>(); // Output → slot → number of copies
+    for (let k = 1; k < pick.picks.length; k++) {
+      const stream = pick.picks[k];
+      for (const n of g.nodes) if (grp.nodes.has(n.id)) extraNodes.push({ ...n, id: copyId(n.id, k) });
+      for (const e of g.edges) {
+        if (grp.params.has(e.id)) {
+          extraEdges.push({ ...e, id: copyId(e.id, k), target: copyId(e.target, k) });
+          continue;
+        }
+        if (!grp.edges.has(e.id)) continue;
+        const c: GEdge = { ...e, id: copyId(e.id, k) };
+        if (e.source === sel.id) {
+          const prefix = e.sourceHandle === SELECTOR_FRAMES ? "f" : e.sourceHandle === SELECTOR_PACKETS ? "p" : undefined;
+          if (!prefix) continue;
+          c.source = pick.input.id;
+          c.sourceHandle = `${prefix}${stream.index}`;
+        } else c.source = copyId(e.source, k);
+        if (grp.nodes.has(e.target)) c.target = copyId(e.target, k);
+        else {
+          c.targetHandle = copyId(e.targetHandle ?? "", k);
+          const slots = slotCopies.get(e.target) ?? new Map<string, number>();
+          slots.set(e.targetHandle ?? "", pick.picks.length - 1);
+          slotCopies.set(e.target, slots);
+        }
+        extraEdges.push(c);
+      }
+    }
+    nodes = [...nodes, ...extraNodes].map((n) => {
+      const slots = slotCopies.get(n.id);
+      if (!slots || n.data.kind !== "muxer") return n;
+      const d = n.data as MuxerNodeData;
+      const out = d.slots.flatMap((slot) => [
+        slot,
+        ...Array.from({ length: slots.get(slot.id) ?? 0 }, (_, i) => ({ ...slot, id: copyId(slot.id, i + 1), disposition: withoutDefault(slot.disposition) })),
+      ]);
+      return { ...n, data: { ...d, slots: out } };
+    });
+    edges = [...edges, ...extraEdges];
+  }
+  return nodes === g.nodes ? g : ({ ...g, nodes, edges } as G);
+}
+
 const RESOLVED = new WeakSet<Graph>();
 
 /**
  * The graph without selector nodes: each selector wire now comes from the Input stream the
  * selector picked (wire ids are kept, so diagnostics still land on the drawn wire). A selector
+ * that picks several streams first repeats what it feeds per stream (expandForEach). A selector
  * that picked nothing takes out what only it feeds; Outputs lose those slots. Idempotent.
  */
 export function resolveSelectors<G extends Graph>(g: G): G {
@@ -244,8 +405,9 @@ export function resolveSelectors<G extends Graph>(g: G): G {
   }
   const dead = unpickedNodes(g);
   const isSelector = new Set(selectors.map((s) => s.id));
+  const x = expandForEach(g);
   const edges: GEdge[] = [];
-  for (const e of g.edges) {
+  for (const e of x.edges) {
     if (dead.has(e.source) || dead.has(e.target) || isSelector.has(e.target)) continue;
     if (isSelector.has(e.source)) {
       const to = remap.get(`${e.source}:${e.sourceHandle}`);
@@ -254,8 +416,55 @@ export function resolveSelectors<G extends Graph>(g: G): G {
     }
     edges.push(e);
   }
-  const out = { ...g, nodes: g.nodes.filter((n) => !isSelector.has(n.id) && !dead.has(n.id)), edges } as G;
+  const out = { ...x, nodes: x.nodes.filter((n) => !isSelector.has(n.id) && !dead.has(n.id)), edges } as G;
   RESOLVED.add(out);
+  return out;
+}
+
+/** Problems of for-each groups: a chain that joins a stream from outside, or holds an HDR10+ node. */
+export function forEachDiagnostics(g: { nodes: GNode[]; edges: GEdge[] }): Diagnostic[] {
+  const out: Diagnostic[] = [];
+  for (const sel of g.nodes) {
+    if (sel.data.kind !== "selector" || !takesSeveral(sel.data)) continue;
+    const grp = forEachGroup(g, sel.id);
+    for (const e of grp.outside) {
+      out.push({ severity: "error", nodeId: e.target, edgeId: e.id, message: "This node is repeated for every stream the selector picks; it can't also take a stream from outside." });
+    }
+    for (const id of grp.nodes) {
+      if (g.nodes.find((n) => n.id === id)?.data.kind === "hdr10plus") {
+        out.push({ severity: "error", nodeId: id, message: "HDR10+ is not supported after a selector that picks several streams." });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Diagnostics on repeated nodes and wires, moved to the drawn ones: a problem every copy has shows
+ * once; one only a copy has says which stream.
+ */
+export function drawnDiagnostics(ds: Diagnostic[]): Diagnostic[] {
+  const isCopy = (d: Diagnostic) => copyIndex(d.nodeId ?? "") > 0 || copyIndex(d.edgeId ?? "") > 0;
+  const key = (d: Diagnostic) => `${d.severity}|${d.nodeId ? drawnId(d.nodeId) : ""}|${d.message}`;
+  const seen = new Set(ds.filter((d) => !isCopy(d)).map(key));
+  const out: Diagnostic[] = [];
+  for (const d of ds) {
+    if (!isCopy(d)) {
+      out.push(d);
+      continue;
+    }
+    const k = key(d);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const n = Math.max(copyIndex(d.nodeId ?? ""), copyIndex(d.edgeId ?? ""));
+    out.push({
+      ...d,
+      ...(d.nodeId ? { nodeId: drawnId(d.nodeId) } : {}),
+      ...(d.edgeId ? { edgeId: drawnId(d.edgeId) } : {}),
+      ...(d.fix ? { fix: { ...d.fix, nodeId: drawnId(d.fix.nodeId) } } : {}),
+      message: `${d.message} (stream ${n + 1})`,
+    });
+  }
   return out;
 }
 
@@ -276,7 +485,7 @@ export function selectorDiagnostics(g: Graph): Diagnostic[] {
       continue;
     }
     if (pick.problem === "nomatch") {
-      const what = pick.matches ? `Only ${pick.matches} matching ${d.media} stream${pick.matches === 1 ? "" : "s"}` : `No ${d.media} stream matches`;
+      const what = pick.matches && !takesSeveral(d) ? `Only ${pick.matches} matching ${d.media} stream${pick.matches === 1 ? "" : "s"}` : `No ${d.media} stream matches`;
       out.push(
         d.required
           ? { severity: "error", nodeId: n.id, message: `${what}.` }
@@ -288,6 +497,41 @@ export function selectorDiagnostics(g: Graph): Diagnostic[] {
     }
   }
   return out;
+}
+
+/**
+ * One selector that picks every subtitle stream like these (the wizard's Reusable subtitles):
+ * their languages, and forced / SDH streams only when some of them are.
+ */
+export function subtitleSelectorFor(streams: StreamInfo[], base: SelectorNodeData): SelectorNodeData {
+  const langs = streams.map(streamLang);
+  const tri = (on: (s: StreamInfo) => boolean): SelectorNodeData["forced"] => (streams.every(on) ? "only" : streams.some(on) ? "any" : "skip");
+  return {
+    ...base,
+    take: "all",
+    languages: langs.some((l) => !l || l === "und") ? "" : [...new Set(langs)].join(", "),
+    forced: tri(isForcedSub),
+    hearingImpaired: tri(isSdhSub),
+  };
+}
+
+/**
+ * The wizard's reusable audio: one selector that takes the best stream per language of the ticked ones.
+ * Undefined when a ticked stream has no language or two share one (best per language would take other
+ * languages or drop a stream).
+ */
+export function audioSelectorFor(streams: StreamInfo[], base: SelectorNodeData): SelectorNodeData | undefined {
+  const langs = streams.map(streamLang);
+  if (!streams.length || langs.some((l) => !l || l === "und") || new Set(langs).size < langs.length) return undefined;
+  const ch = streams.map((s) => s.channels ?? 0);
+  return {
+    ...base,
+    take: "language",
+    languages: langs.join(", "),
+    minChannels: ch.every((c) => c >= 6) ? 6 : 0,
+    targetChannels: ch.some((c) => c >= 6) ? 6 : Math.max(0, ...ch),
+    skipCommentary: base.skipCommentary && !streams.some((s) => flag(s, "comment") || flag(s, "visual_impaired") || /commentary/i.test(titleOf(s))),
+  };
 }
 
 /** Rules for a selector that stands in for a given stream ("Use selectors", the wizard's Reusable option). */

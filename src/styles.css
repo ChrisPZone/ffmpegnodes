@@ -130,6 +130,7 @@ code { background: var(--panel-2); padding: 0 3px; border-radius: 3px; }
   &.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 4px 14px rgba(0, 0, 0, 0.35); }
   &.has-error { border-color: var(--error); }
   &.inactive { opacity: 0.45; }
+  &.foreach { box-shadow: 4px 4px 0 -1px var(--panel), 4px 4px 0 0 var(--border), 8px 8px 0 -1px var(--panel), 8px 8px 0 0 var(--border), 0 4px 14px rgba(0, 0, 0, 0.35); }
 }
 .node-header { display: flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 6px 6px 0 0; background: #353a44; border-bottom: 1px solid var(--border); }
 .node-video .node-header { background: linear-gradient(90deg, rgba(232, 197, 71, 0.35), rgba(232, 197, 71, 0.1)); }
@@ -221,6 +222,7 @@ code { background: var(--panel-2); padding: 0 3px; border-radius: 3px; }
 .badge-error { background: var(--error); color: #fff; }
 .badge-warning { background: var(--warning); color: #111; }
 .badge-info { background: var(--info); color: #fff; }
+.badge-copies { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
 
 /* ---------------------------------------------------------------- edges */
 .react-flow__edge-path.pipe {
@@ -245,6 +247,7 @@ code { background: var(--panel-2); padding: 0 3px; border-radius: 3px; }
   &.media-subtitle { stroke: var(--params-subtitle); }
 }
 .react-flow__edge-path.pipe.streams { stroke-width: 1.5; stroke-dasharray: 2 4; }
+.react-flow__edge-path.pipe.pipe-copy { opacity: 0.45; pointer-events: none; }
 .pipe {
   &.selected { stroke-width: 3.5; }
   &.sev-error { filter: drop-shadow(0 0 3px var(--error)); }
@@ -269,6 +272,7 @@ code { background: var(--panel-2); padding: 0 3px; border-radius: 3px; }
 .selector-matches {
   margin: 4px 0; padding-left: 20px; line-height: 1.6;
   & li.picked { font-weight: 600; color: var(--accent); }
+  & .pick-no { display: inline-block; min-width: 14px; margin-right: 4px; padding: 0 3px; border-radius: 3px; background: var(--accent); color: #fff; font-size: 10px; text-align: center; }
 }
 .seq-offer {
   margin: 6px 0; padding: 6px 8px; border-left: 3px solid var(--info); border-radius: 4px; background: var(--panel-2);
