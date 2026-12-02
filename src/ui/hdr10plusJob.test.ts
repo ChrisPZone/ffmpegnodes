@@ -77,6 +77,7 @@ function run(g: Graph, ipc: StepIpc, encode: () => Promise<boolean>, stopped = (
   const plan = hdr10plusPlan(g, serialize(g));
   let steps: JobStep[] = hdr10plusSteps(plan, (n) => n);
   const log: string[] = [];
+  const commands: string[] = [];
   let encodeStopped = false;
   const p = runHdr10PlusJob({
     jobId: "job",
@@ -89,8 +90,9 @@ function run(g: Graph, ipc: StepIpc, encode: () => Promise<boolean>, stopped = (
     onStop: () => undefined,
     setStep: (key, patch) => (steps = steps.map((s) => (s.key === key ? { ...s, ...patch } : s))),
     log: (l) => log.push(l),
+    command: (label) => commands.push(label),
   });
-  return { p, steps: () => steps, log, encodeStopped: () => encodeStopped };
+  return { p, steps: () => steps, log, commands, encodeStopped: () => encodeStopped };
 }
 
 describe("runHdr10PlusJob", () => {
@@ -106,6 +108,9 @@ describe("runHdr10PlusJob", () => {
       ["write:mux", "done"],
     ]);
     expect(r.steps()[0].detail).toBe("1920×800 at 0,140 (20 of 24 frames usable)");
+    // every command it starts is recorded, in order (the encode is recorded by run.ts)
+    expect(r.commands.filter((c) => !c.startsWith("Black bars")).map((c) => c.split(" ")[0])).toEqual(["Measure", "Extract", "Final"]);
+    expect(r.commands.filter((c) => c.startsWith("Black bars")).length).toBeGreaterThan(0);
   });
 
   it("measures a stream copy after the encode, from the copied stream, extracting it once", async () => {

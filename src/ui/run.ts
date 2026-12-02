@@ -8,6 +8,21 @@ import { cancelAllPreviews } from "./previews";
 import type { GNode, Graph } from "../model/types";
 import { hdr10plusPlan, type Hdr10PlusPlan } from "../serializer/hdr10plus";
 import { hdr10plusSteps, runHdr10PlusJob } from "./hdr10plusJob";
+import { defaultFlavor, formatCommand } from "../serializer/shellQuote";
+
+/** The program a job's ffmpeg commands start: the path from Settings, else ffmpeg from PATH. */
+const ffmpegProgram = () => useGraph.getState().settings.ffmpegPath.trim() || "ffmpeg";
+
+/** Records a command a job starts: in its Commands tab and, quoted for this OS's shell, in its log. */
+export function addCommand(jobId: string, label: string, args: string[], group?: string) {
+  const program = ffmpegProgram();
+  const showInLog = !group || !useGraph.getState().jobs.find((j) => j.id === jobId)?.commands?.some((c) => c.group === group);
+  useGraph.getState().updateJob(jobId, (j) => ({
+    commands: [...(j.commands ?? []), { label, program, args, group }],
+    // a step with many commands (black-bar samples) logs only its first
+    log: showInLog ? [...j.log, `$ ${formatCommand(program, args, defaultFlavor())}`] : j.log,
+  }));
+}
 
 const MAX_LOG = 3000;
 let seq = 0;
@@ -58,11 +73,12 @@ export async function startRun(ser: SerializeResult, errors: number, opts: { gra
     streams: [],
     devices,
     steps: hdr ? hdr10plusSteps(plan, (nid) => `#${plan.analyses.findIndex((a) => a.nodeId === nid) + 1}`) : undefined,
-    log: [`$ ffmpeg ${args.join(" ")}`],
+    log: [],
     startedAt: Date.now(),
     z: 0,
     ...(opts.batchId ? { batchId: opts.batchId, minimized: true } : {}),
   });
+  addCommand(id, "Encode", args);
   const patch = (fn: (j: JobState) => Partial<JobState>) => useGraph.getState().updateJob(id, fn);
   const log = (line: string) => patch((j) => ({ log: j.log.length >= MAX_LOG ? [...j.log.slice(-MAX_LOG + 1), line] : [...j.log, line] }));
   const parser = new OutputInfoParser();
@@ -150,6 +166,7 @@ async function runHdr10Plus(
     onStop: (stopAll) => stepStoppers.set(id, stopAll),
     setStep: (key, p) => patch((j) => ({ steps: j.steps?.map((s) => (s.key === key ? { ...s, ...p } : s)) })),
     log,
+    command: (label, a, group) => addCommand(id, label, a, group),
   });
   stepStoppers.delete(id);
   patch((j) => ({
@@ -181,11 +198,10 @@ export function waitForJob(id: string): Promise<NonNullable<JobState["result"]>>
   });
 }
 
-/** The last few ffmpeg lines before our own "✖ exited" marker. */
+/** The last few ffmpeg lines, without our own command and "✖ exited" lines. */
 export function lastErrorLines(log: string[]): string[] {
   return log
-    .slice(1)
-    .filter((l) => l.trim() && !l.startsWith("✖") && !l.startsWith("■") && !l.startsWith("✔"))
+    .filter((l) => l.trim() && !/^(\$ |✖|■|✔)/.test(l))
     .slice(-3);
 }
 

@@ -36,6 +36,8 @@ export interface Hdr10PlusJobCtx {
   onStop: (stopAll: () => Promise<void>) => void;
   setStep: (key: string, patch: Partial<JobStep>) => void;
   log: (line: string) => void;
+  /** Records an ffmpeg command the job starts (shown in its popup and the log). */
+  command: (label: string, args: string[], group?: string) => void;
 }
 
 const base = (p: string) => p.split(/[\\/]/).pop() ?? p;
@@ -86,9 +88,9 @@ export async function runHdr10PlusJob(ctx: Hdr10PlusJobCtx): Promise<"success" |
       active.delete(id);
     }
   };
-  const ffmpeg = (id: string, args: string[]) =>
+  const ffmpeg = (id: string, label: string, args: string[]) =>
     new Promise<void>((resolve, reject) => {
-      ctx.log(`$ ffmpeg ${args.join(" ")}`);
+      ctx.command(label, args);
       const tail: string[] = [];
       ipc
         .runJob(id, args, {
@@ -123,7 +125,7 @@ export async function runHdr10PlusJob(ctx: Hdr10PlusJobCtx): Promise<"success" |
   const extracted = new Set<string>();
   const extract = async (path: string, args: string[], name: string) => {
     if (extracted.has(path)) return;
-    await sub(name, (id) => ffmpeg(id, args));
+    await sub(name, (id) => ffmpeg(id, `Extract ${base(path)}`, args));
     extracted.add(path);
   };
 
@@ -135,7 +137,7 @@ export async function runHdr10PlusJob(ctx: Hdr10PlusJobCtx): Promise<"success" |
       const r = await step(key, async () => {
         const cc = cropCommands(ctx.graph, a.nodeId);
         if (cc.error) throw new Error(cc.error);
-        ctx.log(`$ ffmpeg ${cc.commands[0]?.join(" ") ?? ""}  (one of ${cc.commands.length} sample frames)`);
+        cc.commands.forEach((c, i) => ctx.command(`Black bars (frame ${i + 1} of ${cc.commands.length})`, c, key));
         return sub(key, (id) => ipc.crop(id, cc.commands, a.blackLevel, progressOf(key)));
       });
       if (r.warning) ctx.log(`HDR10+: ${r.warning}`);
@@ -154,7 +156,7 @@ export async function runHdr10PlusJob(ctx: Hdr10PlusJobCtx): Promise<"success" |
       if (a.fromCopy) await extract(a.fromCopy.extracted, a.fromCopy.extractArgs, `extract:${a.nodeId}`);
       const c = a.fromCopy ? copyAnalysisCommand(ctx.graph, a.nodeId, a.fromCopy.extracted, crop) : analysisCommand(ctx.graph, a.nodeId, crop);
       if (c.error) throw new Error(c.error);
-      ctx.log(`$ ffmpeg ${c.args.join(" ")}`);
+      ctx.command("Measure HDR10+", c.args);
       const total = c.durationSec && c.fps ? Math.round(c.durationSec * c.fps) : undefined;
       return sub(key, (id) => ipc.analyse(id, { args: c.args, total, options: { ...a.options }, jsonOut: a.jsonPath }, progressOf(key)));
     });
@@ -207,7 +209,7 @@ export async function runHdr10PlusJob(ctx: Hdr10PlusJobCtx): Promise<"success" |
             ctx.log(`HDR10+: ${r.frames} frames got metadata`);
             if (r.warning) ctx.log(`HDR10+: ${r.warning}`);
           }
-          await sub(`remux:${o.muxerId}`, (id) => ffmpeg(id, o.remuxArgs));
+          await sub(`remux:${o.muxerId}`, (id) => ffmpeg(id, `Final file ${base(o.finalPath)}`, o.remuxArgs));
         });
       }
     } catch (e) {

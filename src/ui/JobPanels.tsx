@@ -1,7 +1,8 @@
 // Floating progress popups, one per job. They can be dragged, minimized (restore from the
 // toolbar) and closed once the job has ended.
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { useGraph, type JobState, type JobStep } from "../store/graph";
+import { useGraph, type JobCommand, type JobState, type JobStep } from "../store/graph";
+import { defaultFlavor, formatCommand } from "../serializer/shellQuote";
 import { deviceLabel, deviceStages, type Device } from "../model/devices";
 import { describeStream, fmtBytes, fmtDuration, splitPath, timeLeft } from "./jobInfo";
 import { cancelRun, lastErrorLines } from "./run";
@@ -51,6 +52,14 @@ function JobPanel({ job: j }: { job: JobState }) {
   const setLogJob = useGraph((s) => s.setLogJob);
   const gpus = useGraph((s) => s.gpus);
   const [pos, setPos] = useState(() => initialPos(j.seq));
+  const [tab, setTab] = useState<"job" | "commands">("job");
+  // the Commands tab takes the Job tab's height, so the popup doesn't jump
+  const jobRef = useRef<HTMLDivElement>(null);
+  const [paneHeight, setPaneHeight] = useState<number>();
+  const showTab = (t: "job" | "commands") => {
+    if (t === "commands" && jobRef.current) setPaneHeight(jobRef.current.offsetHeight);
+    setTab(t);
+  };
   const drag = useRef<{ dx: number; dy: number } | null>(null);
   useTick(j.running);
 
@@ -106,6 +115,18 @@ function JobPanel({ job: j }: { job: JobState }) {
           <div className="bar" style={{ width: `${pct ?? (j.running ? 100 : 0)}%` }} data-indeterminate={pct === undefined && j.running} />
           <span>{pct !== undefined ? `${pct.toFixed(1)}%` : j.running ? "Running (length unknown)" : statusText(j)}</span>
         </div>
+
+        <nav className="job-tabs">
+          <button className={tab === "job" ? "active" : ""} onClick={() => showTab("job")}>
+            Job
+          </button>
+          <button className={tab === "commands" ? "active" : ""} onClick={() => showTab("commands")}>
+            Commands {j.commands?.length ? <span className="muted">({j.commands.length})</span> : null}
+          </button>
+        </nav>
+
+        {tab === "commands" && <CommandList commands={j.commands ?? []} height={paneHeight} />}
+        <div ref={jobRef} className="job-tab" hidden={tab !== "job"}>
 
         {j.steps && (
           <div className="job-steps">
@@ -174,6 +195,7 @@ function JobPanel({ job: j }: { job: JobState }) {
         </div>
 
         {failLines.length > 0 && <pre className="job-error">{failLines.join("\n")}</pre>}
+        </div>
       </div>
 
       <footer className="job-foot">
@@ -190,6 +212,46 @@ function JobPanel({ job: j }: { job: JobState }) {
         )}
       </footer>
     </section>
+  );
+}
+
+/** The job's commands, quoted for this OS's shell; a step's many commands (black-bar samples) fold behind its first. */
+function CommandList({ commands, height }: { commands: JobCommand[]; height?: number }) {
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const flavor = defaultFlavor();
+  const text = (c: JobCommand) => formatCommand(c.program, c.args, flavor);
+  const shown: { c: JobCommand; more: number }[] = [];
+  for (const c of commands) {
+    const head = c.group ? shown.find((s) => s.c.group === c.group) : undefined;
+    if (head && !open.has(c.group!)) head.more++;
+    else shown.push({ c, more: 0 });
+  }
+  return (
+    <div className="job-commands" style={height ? { height } : undefined}>
+      {commands.length === 0 && <div className="muted small">No command started yet.</div>}
+      {commands.length > 1 && (
+        <div className="row">
+          <span className="spacer" />
+          <span className="muted small">Copy all</span>
+          <CopyButton text={commands.map(text).join("\n")} title="Copy all commands" />
+        </div>
+      )}
+      {shown.map(({ c, more }, i) => (
+        <div key={i} className="job-command">
+          <div className="job-command-head">
+            <span className="job-label">{c.label}</span>
+            {more > 0 && (
+              <button className="small" onClick={() => setOpen(new Set([...open, c.group!]))}>
+                +{more} more
+              </button>
+            )}
+            <span className="spacer" />
+            <CopyButton text={text(c)} title="Copy command" />
+          </div>
+          <pre className="mono">{text(c)}</pre>
+        </div>
+      ))}
+    </div>
   );
 }
 

@@ -83,6 +83,7 @@ ffmpegnodes: a Tauri 2 + React 19 + React Flow (@xyflow/react) node editor that 
   - Each job's popup is in `src/ui/JobPanels.tsx`.
   - Pure parsing lives in `src/ui/jobInfo.ts`: `parseProgress` reads `-progress pipe:1` blocks, and `OutputInfoParser` reads the stderr `Output #N` / `Stream #N:M` lines.
   - A job snapshots its inputs, outputs and devices when it starts.
+  - Every command a job starts is recorded with `addCommand(jobId, label, args, group?)` (`src/ui/run.ts`) into `JobState.commands` (program = the Settings path or `ffmpeg`, the full argv) and logged quoted for this OS's shell. The popup's *Commands* tab lists them; a `group` (black-bar samples) folds behind its first command. HDR10+ steps record theirs through `ctx.command`. New code that starts ffmpeg for a job must record it there.
 - **Image sequence inputs:** `src/model/sequence.ts` holds the pure logic.
   - `detectSequence` / `sequenceFromPattern` find the pattern, range and missing frames from a folder listing (Rust `list_dir`). The Inspector offers "Use sequence" for a numbered image file and stores the result in the Input's `sequence`.
   - `inputDemuxArgs(options, path)` is the one list of image2 options (`-framerate`, `-start_number`, …) and the EXR `-layer`. The serializer puts it before `-i`, and `probeInput` and letterbox detection pass the same list to ffprobe/ffmpeg, so they read the same frames. Add new demuxer or decoder options there, not in one caller.

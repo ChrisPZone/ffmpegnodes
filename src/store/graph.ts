@@ -28,6 +28,15 @@ export interface JobStep {
   detail?: string;
 }
 
+/** A command a job started, as passed to the process (no shell). */
+export interface JobCommand {
+  label: string;
+  program: string;
+  args: string[];
+  /** Commands of one step that runs many (black-bar samples): the popup shows the first one. */
+  group?: string;
+}
+
 export interface JobState extends Partial<Omit<ProgressInfo, "progress">> {
   id: string;
   /** Short number shown in the UI ("Job 2"). */
@@ -45,6 +54,8 @@ export interface JobState extends Partial<Omit<ProgressInfo, "progress">> {
   devices?: JobDevices;
   /** Output streams as ffmpeg reported them on stderr. */
   streams: OutStreamInfo[];
+  /** Every command the job started, in start order. */
+  commands?: JobCommand[];
   /** HDR10+ jobs: the steps around the encode, in order ("encode" is one of them). */
   steps?: JobStep[];
   log: string[];
