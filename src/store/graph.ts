@@ -54,6 +54,34 @@ export interface JobState extends Partial<Omit<ProgressInfo, "progress">> {
   minimized?: boolean;
   /** Stacking order of the popup; the highest is in front. */
   z: number;
+  /** Part of this batch: shown in the batch popup, its own popup only on request. */
+  batchId?: string;
+}
+
+/** One file of a batch run. */
+export interface BatchItem {
+  path: string;
+  state: "queued" | "preparing" | "ready" | "running" | "done" | "failed" | "skipped" | "cancelled";
+  jobId?: string;
+  outputs?: string[];
+  /** Why it failed or was skipped. */
+  error?: string;
+  /** Index into BatchState.lanes. */
+  lane?: number;
+}
+
+export interface BatchState {
+  id: string;
+  seq: number;
+  items: BatchItem[];
+  /** One per lane: the GPU it runs on, or undefined (as drawn). */
+  lanes: (number | undefined)[];
+  running: boolean;
+  stopping?: boolean;
+  startedAt: number;
+  endedAt?: number;
+  minimized?: boolean;
+  z: number;
 }
 
 interface State {
@@ -68,6 +96,8 @@ interface State {
   projectPath?: string;
   /** Jobs in start order; finished ones stay until their popup is closed. */
   jobs: JobState[];
+  /** Batch runs (one graph over an Input's batch list), in start order. */
+  batches: BatchState[];
   /** Job whose log the dock shows (defaults to the newest). */
   logJobId?: string;
   /** Bumped when a popup asks the dock to show its log. */
@@ -118,6 +148,11 @@ interface State {
   /** Brings a job's popup to the front (and restores it when minimized). */
   focusJob: (id: string) => void;
   setLogJob: (id?: string) => void;
+  addBatch: (b: BatchState) => void;
+  updateBatch: (id: string, fn: (b: BatchState) => Partial<BatchState>) => void;
+  updateBatchItem: (id: string, index: number, patch: Partial<BatchItem>) => void;
+  removeBatch: (id: string) => void;
+  focusBatch: (id: string) => void;
   showToast: (msg?: string) => void;
 }
 
@@ -129,7 +164,8 @@ function saveSettings(settings: Settings) {
     /* ignore */
   }
 }
-const topZ = (jobs: JobState[]) => jobs.reduce((m, j) => Math.max(m, j.z), 0);
+/** Highest popup z of jobs and batches (they share one stack). */
+const topZ = (jobs: JobState[], batches: BatchState[]) => [...jobs, ...batches].reduce((m, j) => Math.max(m, j.z), 0);
 /** Parsed filter help per ffmpeg path + filter name, shared by all nodes of a session. */
 const helpCache = new Map<string, Promise<FilterHelp>>();
 const AUTOSAVE_KEY = storageKey("autosave");
@@ -190,6 +226,7 @@ export const useGraph = create<State>((set, get) => ({
   edges: [],
   fitNonce: 0,
   jobs: [],
+  batches: [],
   logNonce: 0,
   settings: loadJSON<Settings>(SETTINGS_KEY) ?? { ffmpegPath: "", ffprobePath: "" },
 
@@ -406,7 +443,7 @@ export const useGraph = create<State>((set, get) => ({
     set({ ...reconcile(nodes, g.edges.map((e) => ({ ...e }))), selectedId: undefined, projectPath, fitNonce: get().fitNonce + 1 });
   },
 
-  addJob: (job) => set({ jobs: [...get().jobs, { ...job, z: topZ(get().jobs) + 1 }], logJobId: job.id, logNonce: get().logNonce + 1 }),
+  addJob: (job) => set({ jobs: [...get().jobs, { ...job, z: topZ(get().jobs, get().batches) + 1 }], logJobId: job.id, logNonce: get().logNonce + 1 }),
   updateJob: (id, fn) => set({ jobs: get().jobs.map((j) => (j.id === id ? { ...j, ...fn(j) } : j)) }),
   removeJob: (id) => {
     const { jobs, logJobId } = get();
@@ -416,10 +453,28 @@ export const useGraph = create<State>((set, get) => ({
   focusJob: (id) => {
     const jobs = get().jobs;
     const j = jobs.find((x) => x.id === id);
-    if (!j || (!j.minimized && j.z === topZ(jobs))) return;
-    set({ jobs: jobs.map((x) => (x.id === id ? { ...x, minimized: false, z: topZ(jobs) + 1 } : x)) });
+    if (!j || (!j.minimized && j.z === topZ(jobs, get().batches))) return;
+    set({ jobs: jobs.map((x) => (x.id === id ? { ...x, minimized: false, z: topZ(jobs, get().batches) + 1 } : x)) });
   },
   setLogJob: (logJobId) => set({ logJobId, logNonce: get().logNonce + 1 }),
+
+  addBatch: (b) => set({ batches: [...get().batches, { ...b, z: topZ(get().jobs, get().batches) + 1 }] }),
+  updateBatch: (id, fn) => set({ batches: get().batches.map((b) => (b.id === id ? { ...b, ...fn(b) } : b)) }),
+  updateBatchItem: (id, index, patch) =>
+    set({ batches: get().batches.map((b) => (b.id === id ? { ...b, items: b.items.map((it, i) => (i === index ? { ...it, ...patch } : it)) } : b)) }),
+  removeBatch: (id) => {
+    const { batches, jobs } = get();
+    if (batches.find((b) => b.id === id)?.running) return;
+    // its finished jobs go with it
+    set({ batches: batches.filter((b) => b.id !== id), jobs: jobs.filter((j) => j.batchId !== id || j.running) });
+  },
+  focusBatch: (id) => {
+    const b = get().batches.find((x) => x.id === id);
+    if (!b) return;
+    const top = topZ(get().jobs, get().batches);
+    if (!b.minimized && b.z === top) return;
+    set({ batches: get().batches.map((x) => (x.id === id ? { ...x, minimized: false, z: top + 1 } : x)) });
+  },
 
   showToast: (toast) => {
     set({ toast });

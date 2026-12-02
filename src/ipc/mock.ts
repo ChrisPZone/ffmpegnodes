@@ -48,6 +48,9 @@ const MOCK_DIR = [
   "notes.txt",
 ];
 
+/** What a batch pattern matches in browser mode, in any folder. */
+const MOCK_BATCH = ["Episode 01.mkv", "Episode 02.mkv", "Episode 03.mkv", "Episode 04.mkv", "Episode 05.mkv", "trailer.mp4", "notes.txt"];
+
 const argOf = (args: string[], flag: string) => {
   const i = args.indexOf(flag);
   return i >= 0 ? args[i + 1] : undefined;
@@ -150,6 +153,26 @@ export const mockBackend = {
   },
   async listDir(_path: string) {
     return MOCK_DIR;
+  },
+  /** Patterns match MOCK_BATCH (same folder, any extension filter); plain paths are kept. */
+  async expandBatch(items: string[]) {
+    await new Promise((r) => setTimeout(r, 100));
+    const files: string[] = [];
+    const unmatched: string[] = [];
+    for (const raw of items) {
+      const item = raw.trim();
+      if (!item) continue;
+      let found: string[];
+      if (/[*?]/.test(item)) {
+        const dir = item.replace(/[\\/][^\\/]*$/, "").replace(/[\\/]\*\*$/, "");
+        const name = item.split(/[\\/]/).pop() ?? "";
+        const re = new RegExp(`^${name.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "i");
+        found = MOCK_BATCH.filter((n) => re.test(n)).map((n) => `${dir}/${n}`);
+      } else found = item.includes(".") ? [item] : [];
+      if (!found.length) unmatched.push(item);
+      for (const f of found) if (!files.includes(f)) files.push(f);
+    }
+    return { files, unmatched };
   },
   async exrChannels(path: string) {
     await new Promise((r) => setTimeout(r, 100));

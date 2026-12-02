@@ -6,6 +6,7 @@ import { BottomDock } from "./ui/BottomDock";
 import { Canvas } from "./ui/Canvas";
 import { DerivedProvider } from "./ui/derived";
 import { JobPanels } from "./ui/JobPanels";
+import { BatchPanels } from "./ui/BatchPanel";
 import { installCloseGuard } from "./ui/run";
 import { startPreviews } from "./ui/previews";
 import { PreviewDialogHost } from "./ui/PreviewDialog";
@@ -59,6 +60,7 @@ export function App() {
             <Inspector />
           </div>
           <JobPanels />
+          <BatchPanels />
           <PreviewDialogHost />
           {toast && <div className="toast">{toast}</div>}
         </div>

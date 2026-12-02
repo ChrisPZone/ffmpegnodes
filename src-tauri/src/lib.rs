@@ -1,3 +1,4 @@
+mod batch;
 mod exr;
 mod ffmpeg;
 mod hdr10plus;
@@ -37,6 +38,8 @@ pub fn run() {
             ffmpeg::read_text_file,
             ffmpeg::write_text_file,
             ffmpeg::list_dir,
+            batch::expand_batch,
+            batch::paths_exist,
             exr::exr_channels,
             hdr10plus::hdr10plus_crop,
             hdr10plus::hdr10plus_analyse,

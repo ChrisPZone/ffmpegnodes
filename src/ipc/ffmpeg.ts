@@ -13,6 +13,12 @@ export interface Settings {
   ffprobePath: string;
   /** Canvas zoom per mouse-wheel notch, in percent (default 10). UI only. */
   zoomStep?: number;
+  /** Batch: jobs at the same time per lane (default 1). */
+  batchParallel?: number;
+  /** Batch: what to do when an item's output exists (default "skip"). */
+  batchExisting?: "skip" | "overwrite";
+  /** Batch: spread GPU graphs over every NVIDIA GPU, one lane each (default true). */
+  batchGpuLanes?: boolean;
 }
 
 export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -40,6 +46,18 @@ export async function probeFile(path: string, s: Settings, inputArgs: string[] =
 export async function listDir(path: string): Promise<string[]> {
   if (!isTauri()) return mockBackend.listDir(path);
   return invoke<string[]>("list_dir", { path });
+}
+
+/** The files of a batch list: paths and `*` / `?` / `**` patterns, in item order, each once. */
+export async function expandBatch(items: string[]): Promise<{ files: string[]; unmatched: string[] }> {
+  if (!isTauri()) return mockBackend.expandBatch(items);
+  return invoke("expand_batch", { items });
+}
+
+/** Whether each path exists. */
+export async function pathsExist(paths: string[]): Promise<boolean[]> {
+  if (!isTauri()) return paths.map((p) => p.includes("exists"));
+  return invoke<boolean[]>("paths_exist", { paths });
 }
 
 /** Channel names of each part of an EXR file, read from its header. */
@@ -224,6 +242,16 @@ export async function pickOpenFile(filters: DialogFilter[] = MEDIA_FILTERS): Pro
   if (!isTauri()) return window.prompt("Path to file (browser mode: probing is mocked)", "C:/videos/in.mkv");
   const r = await open({ multiple: false, directory: false, filters });
   return typeof r === "string" ? r : null;
+}
+
+/** Several files at once (batch lists). */
+export async function pickOpenFiles(filters: DialogFilter[] = MEDIA_FILTERS): Promise<string[]> {
+  if (!isTauri()) {
+    const r = window.prompt("Paths, separated by ; (browser mode)", "C:/videos/a.mkv;C:/videos/b.mkv");
+    return r ? r.split(";").map((x) => x.trim()).filter(Boolean) : [];
+  }
+  const r = await open({ multiple: true, directory: false, filters });
+  return Array.isArray(r) ? r : typeof r === "string" ? [r] : [];
 }
 
 /**

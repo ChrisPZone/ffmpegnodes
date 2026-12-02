@@ -489,6 +489,29 @@ button.copy {
 .job-step-label { white-space: nowrap; }
 .job-step-detail { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .job-step-state { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 11px; }
+
+/* batch popup: one row per file */
+.batch-items { display: flex; flex-direction: column; max-height: 340px; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); }
+.batch-row {
+  display: grid; grid-template-columns: 9px minmax(0, 1.2fr) minmax(0, 1fr) auto 52px; align-items: center; gap: 8px; padding: 4px 8px;
+  font-size: 12px; text-align: left; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: none; color: inherit;
+  &:last-child { border-bottom: 0; }
+  &:not(:disabled):hover { background: var(--panel); }
+  &:disabled { cursor: default; opacity: 1; }
+  &.queued, &.preparing, &.ready, &.cancelled { color: var(--muted); }
+}
+.batch-name, .batch-detail { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.batch-lane { font-size: 11px; white-space: nowrap; }
+.batch-state { font-size: 11px; font-variant-numeric: tabular-nums; text-align: right; color: var(--muted); }
+.batch-item {
+  & input { flex: 1; min-width: 0; }
+}
+.batch-nav { align-items: center; gap: 6px; }
+.settings-group {
+  display: flex; flex-direction: column; gap: 2px; margin: 8px 0; padding-top: 6px; border-top: 1px solid var(--border);
+  & .field.inline { display: flex; align-items: center; gap: 8px; margin: 2px 0; font-size: 12px; }
+  & .field.inline input[type="number"] { width: 64px; }
+}
 .job-foot { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--border); background: #262930; }
 
 /* Toolbar job indicators */

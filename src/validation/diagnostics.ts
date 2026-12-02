@@ -8,7 +8,7 @@ import { inactiveNodes } from "../model/active";
 import { drawnDiagnostics, forEachDiagnostics, selectorDiagnostics, throughSelector } from "../model/selectors";
 import { letterboxDiagnostics, LETTERBOX_ID } from "../model/letterbox";
 import { isSequencePattern, toFramePattern } from "../model/sequence";
-import { encoderDefaults, getPads, HDR10PLUS_FRAMES, HDR10PLUS_IN, hdr10plusCopySource, nodeTitle, PARAMS_PAD, parseInputPad } from "../nodes/defs";
+import { DEFAULT_AUTO_NAME, encoderDefaults, getPads, HDR10PLUS_FRAMES, HDR10PLUS_IN, hdr10plusCopySource, nodeTitle, PARAMS_PAD, parseInputPad } from "../nodes/defs";
 import { parseCrop } from "../serializer/hdr10plus";
 import { filterDefOf } from "../nodes/defs/generic";
 import { DEEP_IMAGE_PIX_FMT, EIGHT_BIT_IMAGE_FMTS, getEncoderSchema, isParamVisible, withDefaults } from "../nodes/defs/encoders";
@@ -212,6 +212,7 @@ export function validate(graph: Graph, ser: SerializeResult, neg: Negotiation, c
       if (norm(inp.data.path) === p) out.push({ severity: "error", nodeId: o.nodeId, message: "Output would overwrite one of its inputs." });
     }
   }
+  out.push(...batchDiagnostics(graph, g));
   // nodes that only feed disabled Outputs don't run: their problems don't count
   const inactive = inactiveNodes(g);
   if (!inactive.size) return dedupe(drawnDiagnostics(out));
@@ -421,4 +422,31 @@ function dedupe(ds: Diagnostic[]): Diagnostic[] {
     seen.add(k);
     return true;
   });
+}
+
+/**
+ * Batch lists (Input `batch`): one Input may have one, the Outputs it feeds need automatic names
+ * (or every file writes to the same one), and direct stream wires only fit files with the same
+ * stream numbers. `drawn` is the editor graph, `g` the resolved one.
+ */
+function batchDiagnostics(drawn: Graph, g: Graph): Diagnostic[] {
+  const out: Diagnostic[] = [];
+  const batched = drawn.nodes.filter((n) => n.data.kind === "input" && (n.data.batch?.items.some((x) => x.trim()) ?? false));
+  if (!batched.length) return out;
+  for (const n of batched.slice(1)) out.push({ severity: "error", nodeId: n.id, message: "Only one Input can have a batch list." });
+  const inp = batched[0];
+  const reach = downstream(g, inp.id);
+  for (const n of g.nodes) {
+    if (n.data.kind !== "muxer" || n.data.autoName || !reach.has(n.id)) continue;
+    out.push({
+      severity: "error",
+      nodeId: n.id,
+      message: "Batch: every file would write to this one path. Name the Output automatically.",
+      fix: { label: "Name automatically", nodeId: n.id, patch: { autoName: { ...DEFAULT_AUTO_NAME } } },
+    });
+  }
+  if (drawn.edges.some((e) => e.source === inp.id && parseInputPad(e.sourceHandle ?? ""))) {
+    out.push({ severity: "warning", nodeId: inp.id, message: 'Batch: direct stream wires need the same stream numbers in every file. Right-click the Input → "Use selectors" to pick streams by rule.' });
+  }
+  return out;
 }

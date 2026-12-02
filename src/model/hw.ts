@@ -145,10 +145,14 @@ export function encoderOnGpuFrames(g: Graph, res: Map<string, Residency>, encode
   return !!e && !!enc && framesOnGpu(g, res, e.source, e.sourceHandle ?? "") && gpuConsumer(enc).ok;
 }
 
-/** CUDA device for an upload in front of `nodeId`: the GPU of the cuda Input upstream, if one is set. */
+/**
+ * CUDA device for an upload in front of `nodeId`: the GPU of the cuda Input upstream, if one is
+ * set; for a CPU-decoded Input the batch lane's GPU (`uploadGpu`), if any.
+ */
 export function uploadDevice(g: Graph, nodeId: string): string {
   const inp = upstreamInput(g, nodeId);
-  return inp && isCudaInput(inp.data) ? inp.data.options.hwaccel_device.trim() : "";
+  if (!inp) return "";
+  return isCudaInput(inp.data) ? inp.data.options.hwaccel_device.trim() : (inp.data.uploadGpu ?? "").trim();
 }
 
 /** The cuda Input upstream of a node's frames input, if any (for "follows the Input's GPU"). */

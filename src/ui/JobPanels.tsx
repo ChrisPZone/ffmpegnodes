@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { useGraph, type JobState, type JobStep } from "../store/graph";
 import { deviceLabel, deviceStages, type Device } from "../model/devices";
 import { describeStream, fmtBytes, fmtDuration, splitPath, timeLeft } from "./jobInfo";
-import { cancelRun } from "./run";
+import { cancelRun, lastErrorLines } from "./run";
 import { CopyButton } from "./CopyButton";
 
 const WIDTH = 460;
@@ -234,12 +234,4 @@ function frameNote(j: JobState): string | undefined {
   if (j.dropFrames) parts.push(`${j.dropFrames} dropped`);
   if (j.dupFrames) parts.push(`${j.dupFrames} dup`);
   return parts.length ? parts.join(", ") : undefined;
-}
-
-/** The last few ffmpeg lines before our own "✖ exited" marker. */
-function lastErrorLines(log: string[]): string[] {
-  return log
-    .slice(1)
-    .filter((l) => l.trim() && !l.startsWith("✖") && !l.startsWith("■") && !l.startsWith("✔"))
-    .slice(-3);
 }

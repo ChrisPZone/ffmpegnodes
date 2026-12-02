@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { BatchSection } from "./BatchSection";
 import { exrChannels, OUTPUT_FILTERS, pickFolder, pickOpenFile, pickSaveFile } from "../ipc/ffmpeg";
 import { autoExrLayer, exrLayers, type ExrHeader } from "../model/exr";
 import { describeFormat, formatFromStream } from "../model/format";
@@ -263,6 +264,7 @@ function InputInspector({ id, d }: { id: string; d: InputNodeData }) {
         )}
         {d.probing && <p className="muted">Probing…</p>}
       </Section>
+      <BatchSection id={id} d={d} setPath={(p) => void setPath(p)} />
       {(isSeq || seqOpts || isImageFile(d.path)) && (
         <Section title="Image sequence" collapsed={!isSeq && !seqOpts}>
           {isSeq && (

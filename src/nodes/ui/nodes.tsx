@@ -82,6 +82,7 @@ function InputNode({ id, data, selected }: NodeProps<AppNode>) {
     >
       {!d.path && <div className="muted">Pick a file in the inspector →</div>}
       {d.probing && <div className="muted">Probing…</div>}
+      {!!d.batch?.items.length && <div className="muted small" title={d.batch.items.join("\n")}>Batch: {d.batch.items.length} item{d.batch.items.length === 1 ? "" : "s"}</div>}
       {d.probeError && <div className="error-text">{d.probeError}</div>}
       {d.probe && (
         <div className="muted small">

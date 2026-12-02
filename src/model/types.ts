@@ -134,7 +134,15 @@ export interface InputNodeData {
   sequence?: SequenceInfo;
   /** Node-face UI state: which collapsible pad groups are open. Ignored by serializer/validation. */
   ui?: { packets?: boolean; subtitles?: boolean; other?: boolean };
+  /** Batch: more files to run the graph on (paths and `*` / `?` / `**` patterns). `path` is the one shown. */
+  batch?: InputBatch;
+  /** Set by batch GPU lanes only: the CUDA device for uploads when the Input is decoded on the CPU. */
+  uploadGpu?: string;
   [k: string]: unknown;
+}
+
+export interface InputBatch {
+  items: string[];
 }
 
 export interface FilterNodeData {

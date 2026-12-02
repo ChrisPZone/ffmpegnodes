@@ -12,8 +12,12 @@ import { hdr10plusSteps, runHdr10PlusJob } from "./hdr10plusJob";
 const MAX_LOG = 3000;
 let seq = 0;
 
-/** Starts ffmpeg as a new job; other jobs keep running. Returns the job id, or undefined if nothing started. */
-export async function startRun(ser: SerializeResult, errors: number): Promise<string | undefined> {
+/**
+ * Starts ffmpeg as a new job; other jobs keep running. Returns the job id, or undefined if nothing
+ * started. `opts.graph` is the graph `ser` came from (default: the editor's); a batch job does not
+ * ask about busy outputs, it just doesn't start.
+ */
+export async function startRun(ser: SerializeResult, errors: number, opts: { graph?: Graph; batchId?: string } = {}): Promise<string | undefined> {
   const st = useGraph.getState();
   if (errors > 0) {
     st.showToast("Fix the errors in Problems before running.");
@@ -25,18 +29,18 @@ export async function startRun(ser: SerializeResult, errors: number): Promise<st
   }
   const outputs = ser.outputs.map((o) => o.path);
   const busy = outputs.filter((p) => st.jobs.some((j) => j.running && j.outputs.some((o) => samePath(o, p))));
-  if (busy.length && !(await ipc.confirmDialog(`Another job is still writing ${busy.join(", ")}.\nRun anyway?`, { title: "Output in use", okLabel: "Run", cancelLabel: "Cancel" }))) return;
+  if (busy.length && (opts.batchId || !(await ipc.confirmDialog(`Another job is still writing ${busy.join(", ")}.\nRun anyway?`, { title: "Output in use", okLabel: "Run", cancelLabel: "Cancel" })))) return;
 
   const n = ++seq;
   // unique across windows: they share the Rust job table
   const id = `job-${Date.now().toString(36)}-${n}-${crypto.randomUUID().slice(0, 6)}`;
   const args = [...RUN_PREFIX, ...ser.args];
   const duration = ser.durationSec;
+  const graph: Graph = opts.graph ?? { nodes: st.nodes as GNode[], edges: st.edges };
   const inputs = ser.inputOrder.map((nid) => {
-    const node = st.nodes.find((x) => x.id === nid);
+    const node = graph.nodes.find((x) => x.id === nid);
     return node?.data.kind === "input" ? node.data.path.trim() : "";
   }).filter(Boolean);
-  const graph: Graph = { nodes: st.nodes as GNode[], edges: st.edges };
   const devices = jobDevices(graph, ser);
   // GPU names for the popup; the list is otherwise only loaded when a GPU picker is shown
   if (usesNvidiaGpu(devices) && !st.gpusState) void st.loadGpus();
@@ -57,6 +61,7 @@ export async function startRun(ser: SerializeResult, errors: number): Promise<st
     log: [`$ ffmpeg ${args.join(" ")}`],
     startedAt: Date.now(),
     z: 0,
+    ...(opts.batchId ? { batchId: opts.batchId, minimized: true } : {}),
   });
   const patch = (fn: (j: JobState) => Partial<JobState>) => useGraph.getState().updateJob(id, fn);
   const log = (line: string) => patch((j) => ({ log: j.log.length >= MAX_LOG ? [...j.log.slice(-MAX_LOG + 1), line] : [...j.log, line] }));
@@ -157,6 +162,33 @@ async function runHdr10Plus(
   }));
 }
 
+/** Resolves with the job's result once it has ended. */
+export function waitForJob(id: string): Promise<NonNullable<JobState["result"]>> {
+  return new Promise((resolve) => {
+    const check = () => {
+      const j = useGraph.getState().jobs.find((x) => x.id === id);
+      if (!j) return "failed" as const;
+      return j.running ? undefined : (j.result ?? "failed");
+    };
+    const now = check();
+    if (now) return resolve(now);
+    const un = useGraph.subscribe(() => {
+      const r = check();
+      if (!r) return;
+      un();
+      resolve(r);
+    });
+  });
+}
+
+/** The last few ffmpeg lines before our own "✖ exited" marker. */
+export function lastErrorLines(log: string[]): string[] {
+  return log
+    .slice(1)
+    .filter((l) => l.trim() && !l.startsWith("✖") && !l.startsWith("■") && !l.startsWith("✔"))
+    .slice(-3);
+}
+
 /** Asks ffmpeg to stop (it finalizes the file, then is killed after 3 s if needed). */
 export async function cancelRun(id: string) {
   const j = useGraph.getState().jobs.find((x) => x.id === id);
@@ -167,20 +199,24 @@ export async function cancelRun(id: string) {
 
 const samePath = (a: string, b: string) => a.replace(/\\/g, "/").toLowerCase() === b.replace(/\\/g, "/").toLowerCase();
 
-const anyRunning = () => useGraph.getState().jobs.some((j) => j.running);
+const anyRunning = () => useGraph.getState().jobs.some((j) => j.running) || useGraph.getState().batches.some((b) => b.running);
 
 /** Before the app closes with jobs running: ask, then stop them and wait (up to 5 s) for ffmpeg to finish the files. */
 export function installCloseGuard() {
   void ipc.guardWindowClose(async () => {
     cancelAllPreviews();
     const running = useGraph.getState().jobs.filter((j) => j.running);
-    if (running.length === 0) return true;
-    const ok = await ipc.confirmDialog(`${running.length === 1 ? "A job is" : `${running.length} jobs are`} still running. Stop and quit?`, {
+    const batches = useGraph.getState().batches.filter((b) => b.running);
+    if (running.length === 0 && batches.length === 0) return true;
+    const what = running.length === 0 ? "A batch is" : running.length === 1 ? "A job is" : `${running.length} jobs are`;
+    const ok = await ipc.confirmDialog(`${what} still running. Stop and quit?`, {
       title: "Jobs running",
       okLabel: "Stop and quit",
       cancelLabel: "Keep running",
     });
     if (!ok) return false;
+    // no batch starts another file
+    for (const b of batches) useGraph.getState().updateBatch(b.id, () => ({ stopping: true }));
     await Promise.all(running.map((j) => cancelRun(j.id)));
     const deadline = Date.now() + 5000;
     while (anyRunning() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));

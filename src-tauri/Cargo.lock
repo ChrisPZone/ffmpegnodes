@@ -968,6 +968,7 @@ dependencies = [
 name = "ffmpegnodes"
 version = "0.13.0"
 dependencies = [
+ "glob",
  "hdr10plus",
  "serde",
  "serde_json",

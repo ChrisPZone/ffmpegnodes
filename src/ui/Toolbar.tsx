@@ -3,6 +3,9 @@ import * as ipc from "../ipc/ffmpeg";
 import { parseProject, toProject, useGraph } from "../store/graph";
 import { useDerived } from "./derived";
 import { startRun } from "./run";
+import { startBatch } from "./batch";
+import { batchInput } from "../batch/prepare";
+import { batchCounts, batchStatusClass } from "./BatchPanel";
 import { statusClass, statusText } from "./JobPanels";
 import { deviceSummary } from "../model/devices";
 import { DEFAULT_ZOOM_STEP, ZOOM_STEP_RANGE } from "./wheelZoom";
@@ -17,8 +20,12 @@ export async function confirmDiscard(): Promise<boolean> {
 }
 
 export function Toolbar() {
-  const { ser, errors } = useDerived();
-  const jobs = useGraph((s) => s.jobs);
+  const { ser, errors, graph } = useDerived();
+  const allJobs = useGraph((s) => s.jobs);
+  const jobs = allJobs.filter((j) => !j.batchId);
+  const batches = useGraph((s) => s.batches);
+  const focusBatch = useGraph((s) => s.focusBatch);
+  const hasBatch = !!batchInput(graph);
   const focusJob = useGraph((s) => s.focusJob);
   const gpus = useGraph((s) => s.gpus);
   const caps = useGraph((s) => s.caps);
@@ -93,8 +100,25 @@ export function Toolbar() {
       <button onClick={saveAs}>Save as…</button>
       <span className="project muted" title={projectPath}>{projectPath?.split(/[\\/]/).pop() ?? "unsaved"}</span>
       <span className="spacer" />
-      {jobs.length > 0 && (
+      {(jobs.length > 0 || batches.length > 0) && (
         <div className="job-pills">
+          {batches.map((b) => {
+            const c = batchCounts(b);
+            return (
+              <button
+                key={b.id}
+                className={`job-pill ${batchStatusClass(b)}${b.minimized ? " minimized" : ""}`}
+                onClick={() => focusBatch(b.id)}
+                title={`Batch ${b.seq}: ${c.finished} of ${b.items.length} files${c.failed ? `, ${c.failed} failed` : ""}`}
+              >
+                <span className="fill" style={{ width: `${(c.finished / Math.max(1, b.items.length)) * 100}%` }} />
+                <span>B{b.seq}</span>
+                <span>
+                  {c.finished}/{b.items.length}
+                </span>
+              </button>
+            );
+          })}
           {jobs.map((j) => {
             const pct = Number.isFinite(j.progress) ? Math.round(j.progress * 100) : undefined;
             return (
@@ -113,9 +137,14 @@ export function Toolbar() {
           })}
         </div>
       )}
-      <button className="primary" onClick={() => void startRun(ser, errors)} disabled={errors > 0 || ser.outputs.length === 0} title={errors ? "Fix problems first" : jobs.some((j) => j.running) ? "Run another job" : "Run ffmpeg"}>
+      <button className="primary" onClick={() => void startRun(ser, errors)} disabled={errors > 0 || ser.outputs.length === 0} title={errors ? "Fix problems first" : allJobs.some((j) => j.running) ? "Run another job" : "Run ffmpeg"}>
         ▶ Run
       </button>
+      {hasBatch && (
+        <button onClick={() => void startBatch()} disabled={errors > 0} title={errors ? "Fix problems first" : "Run the graph on every file of the Input's batch list"}>
+          ▶ Run batch
+        </button>
+      )}
       <span className="settings-anchor">
         <button
           className={missing ? "error" : ""}
@@ -173,6 +202,9 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
   const ffprobeError = useGraph((s) => s.ffprobeError);
   const [ffmpegPath, setFfmpeg] = useState(settings.ffmpegPath);
   const [ffprobePath, setFfprobe] = useState(settings.ffprobePath);
+  const [parallel, setParallel] = useState(String(settings.batchParallel ?? 1));
+  const [existing, setExisting] = useState(settings.batchExisting ?? "skip");
+  const [gpuLanes, setGpuLanes] = useState(settings.batchGpuLanes !== false);
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -202,6 +234,24 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
             <span className="zoom-speed-value">{zoomStep}% per notch</span>
           </span>
         </label>
+        <div className="settings-group">
+          <span className="field-label">Batch</span>
+          <label className="field inline">
+            <span>Files at the same time</span>
+            <input type="number" min={1} max={8} value={parallel} onChange={(e) => setParallel(e.target.value)} title="Per GPU when the batch is spread over GPUs" />
+          </label>
+          <label className="field inline">
+            <span>When an output exists</span>
+            <select value={existing} onChange={(e) => setExisting(e.target.value as "skip" | "overwrite")}>
+              <option value="skip">Skip the file</option>
+              <option value="overwrite">Overwrite it</option>
+            </select>
+          </label>
+          <label className="field inline" title="A graph that runs on one NVIDIA GPU runs on every GPU, each taking the next file">
+            <input type="checkbox" checked={gpuLanes} onChange={(e) => setGpuLanes(e.target.checked)} />
+            <span>Spread over all NVIDIA GPUs</span>
+          </label>
+        </div>
         <p className={capsError ? "error-text" : "muted small"}>
           {capsError ?? (caps ? `${caps.version} — ${caps.encoders.length} encoders, ${caps.muxers.length} muxers, ${caps.filters.length} filters` : "checking…")}
         </p>
@@ -214,7 +264,15 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
           <button
             className="primary"
             onClick={() => {
-              setSettings({ ...useGraph.getState().settings, ffmpegPath, ffprobePath });
+              const n = Math.round(Number(parallel));
+              setSettings({
+                ...useGraph.getState().settings,
+                ffmpegPath,
+                ffprobePath,
+                batchParallel: Number.isFinite(n) && n >= 1 ? Math.min(8, n) : 1,
+                batchExisting: existing,
+                batchGpuLanes: gpuLanes,
+              });
               onClose();
             }}
           >

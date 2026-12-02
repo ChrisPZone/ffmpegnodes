@@ -11,6 +11,7 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
 
 - Multiple inputs and outputs, stream copy, per-stream language, title and disposition
 - Stream Selectors: pick streams by rule (language, channels, forced/SDH …), so one graph works for many source files; one selector can pick several streams and repeat its chain for each
+- Batch: run one graph over many files or patterns like `X:\videos\*.mkv`, spread over several NVIDIA GPUs
 - 500+ filter nodes: a curated set with friendly settings, plus every filter in your ffmpeg build
 - Encoder presets: x264, x265, SVT-AV1, VP9, ProRes and NVIDIA NVENC (H.264, HEVC, AV1); AAC, Opus, MP3, AC-3/E-AC-3, FLAC, ALAC and PCM
 - One parameters node can feed many encoders, e.g. five audio tracks with the same settings
@@ -87,6 +88,13 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
     - The job measures the frames on its *frames* pad (normally the encoder's input) while it encodes: maxRGB percentiles, peaks and averages per scene or per frame. Black bars are found and left out first. You can also use an existing HDR10+ JSON (hdr10plus_tool, DaVinci Resolve).
     - Then it writes the metadata into every frame and the final file. Audio, subtitles, chapters and timestamps are kept. No extra tools are needed.
     - The measured JSON can be kept next to the output.
+  - **Batch:** in the Input's *Batch* section, add files or patterns (`C:\videos\*.mkv`, `**` for subfolders), then press *▶ Run batch*. Every file goes through the same graph, one after the other.
+    - The Input's own path is the file you edit and preview. ◀ ▶ in the Batch section shows another file of the list, to check what the selectors pick there.
+    - Before a file is encoded, it is probed and its letterbox bars, image sequence range and EXR layer are read again, like in the editor. The next file is prepared while the current one encodes.
+    - The Outputs fed by the batch Input need automatic names. Put the Input's streams behind Stream Selectors (right-click → *Use selectors*): direct wires name a stream number, and a file without that stream fails.
+    - A file fails on its own (no matching stream, two files writing the same output …); the others still run. Existing outputs are skipped unless Settings say to overwrite them.
+    - **GPU lanes:** a graph that runs on one NVIDIA GPU runs on every GPU at the same time, each taking the next file, so 10 files on 2 GPUs finish in about half the time. Settings → Batch sets the files at the same time per GPU and turns this off.
+    - The batch popup lists each file with its state, output and GPU. Click a file for its job.
   - **Preview:** wire any video frames pad into it to see one frame of the graph at that point. ffmpeg renders just the nodes upstream of it. Click the thumbnail for a viewer with wheel zoom, drag to pan, and Fit / 50% / 1× / 2× / 4× (1× is one image pixel per screen pixel). Set the time in the Inspector, e.g. `00:03:45` or `55`. It re-renders shortly after the graph changes; switch that off for heavy graphs. Previews are not part of the command.
 - **Codecs:** libx264/libx265, SVT-AV1 (AV1 on the CPU), VP9 (libvpx) and ProRes (prores_ks); NVIDIA NVENC (H.264, HEVC, AV1) with GPU selection; AAC, libfdk_aac, Opus, MP3, AC-3, E-AC-3, FLAC, ALAC and PCM (16/24-bit, 32-bit float); mov_text, srt, ass and WebVTT; plus stream copy.
 - **GPU pipeline:** CUDA decoding, Scale (CUDA), then nvenc. Frames stay on the GPU whenever every step can use them.
@@ -177,9 +185,11 @@ cd src-tauri && cargo test
 | `scripts/` | `gen-docs.ts` (regenerates the bundled docs), `release-prep.mjs`, `check-filter-docs.mjs` |
 | `src/nodes/ui/`, `src/inspector/`, `src/ui/` | React Flow nodes, Inspector panel, canvas, palette, quick-add, dock, toolbar |
 | `src/wizard/` | recode wizard: dialog and graph builder with column layout |
+| `src/batch/` | batch runs: per-file preparation (probe, bars, sequence, EXR layer), GPU lanes, the queue |
 | `src/store/` | zustand store, duplicate, project files, autosave |
 | `src/ipc/` | typed Tauri bridge and the browser mock |
 | `src-tauri/src/ffmpeg.rs` | runs ffprobe/ffmpeg (argument lists only, never a shell), streams `-progress`, cancel, GPU list, filter help, folder listing |
+| `src-tauri/src/batch.rs` | expands batch lists (`*` / `?` / `**` patterns), checks for existing outputs |
 | `src-tauri/src/letterbox.rs` | black-bar detection on sampled frames |
 | `src-tauri/src/preview.rs` | renders one Preview frame to memory (PNG on stdout), cancellable per node |
 | `src-tauri/src/hdr10plus/` | HDR10+: frame statistics and scenes, black bars, JSON, metadata inject into MP4 samples (HEVC SEI / AV1 OBU) |
