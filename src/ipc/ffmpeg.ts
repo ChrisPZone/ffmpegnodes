@@ -305,7 +305,7 @@ export async function openNewWindow(): Promise<void> {
   const { WebviewWindow } = await import("@tauri-apps/api/webviewWindow");
   // labels must match the "win-*" pattern in src-tauri/capabilities/default.json
   const label = `win-${crypto.randomUUID().slice(0, 8)}`;
-  const w = new WebviewWindow(label, { url: `index.html?${NEW_WINDOW_QUERY}`, title: "ffmpegnodes", width: 1440, height: 900, minWidth: 900, minHeight: 600 });
+  const w = new WebviewWindow(label, { url: `index.html?${NEW_WINDOW_QUERY}`, title: "ffmpegnodes", width: 1440, height: 900, minWidth: 900, minHeight: 600, dragDropEnabled: false });
   await new Promise<void>((resolve, reject) => {
     void w.once("tauri://created", () => resolve());
     void w.once("tauri://error", (e) => reject(new Error(String(e.payload))));

@@ -125,6 +125,7 @@ ffmpegnodes: a Tauri 2 + React 19 + React Flow (@xyflow/react) node editor that 
 - **Tests that need an encoder:** use `encoder(media, codec)` and `pushNode(nodes, edges, id, data)` from `src/test/fixtures.ts`. `pushNode` splits an inline-settings encoder into an encoder plus a wired parameters node.
 - **Project files:** saved with `app: "ffmpegnodes"`. `parseProject` must keep accepting the legacy `"ffmpeg-node-gui"`.
 - **Windows:** "New window" (`openNewWindow`, `src/ipc/ffmpeg.ts`) opens a Tauri window labelled `win-*`, which the capability file must list.
+  - Every window sets `dragDropEnabled: false` (`tauri.conf.json` and `openNewWindow`). Otherwise the webview takes drag-and-drop for native file drops (WebView2 on Windows) and dragging from the palette onto the canvas does nothing.
   - Each window has its own store.
   - The main window autosaves to localStorage. Windows opened with `?window=new` autosave to their own sessionStorage (`autosaveStore` in `src/store/graph.ts`). Settings stay shared.
 - **localStorage keys:** use `storageKey(name)` / `readStored` from `src/store/storage.ts`, which gives the `ffmpegnodes.` prefix and falls back to old `ffng.` keys.
