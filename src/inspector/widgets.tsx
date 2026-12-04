@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { KeyValue, ParamDef, ParamValue } from "../model/types";
 import { pickOpenFile } from "../ipc/ffmpeg";
 import { useGraph } from "../store/graph";
+import { isParamChanged } from "../nodes/defs/encoders";
 
 /**
  * NVIDIA GPU picker (CUDA order). Lists GPUs by name once detected; with a single GPU it
@@ -19,7 +20,7 @@ export function GpuSelect({ label, value, onChange, hint, help }: { label: strin
   if (state === "error" || (state === "ok" && !gpus?.length)) {
     return (
       <>
-        <Field label={label} hint={hint} help={help}>
+        <Field label={label} hint={hint} help={help} changed={!!value}>
           <input type="text" value={value} onChange={(e) => onChange(e.target.value.replace(/\D/g, ""))} placeholder="default" />
         </Field>
         <p className="muted small">
@@ -43,7 +44,7 @@ export function GpuSelect({ label, value, onChange, hint, help }: { label: strin
   }
   const known = gpus.some((g) => String(g.index) === value);
   return (
-    <Field label={label} hint={hint} help={help}>
+    <Field label={label} hint={hint} help={help} changed={!!value}>
       <select value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">Default ({gpus[0].name})</option>
         {gpus.map((g) => (
@@ -57,10 +58,11 @@ export function GpuSelect({ label, value, onChange, hint, help }: { label: strin
   );
 }
 
-export function Field({ label, hint, help, children }: { label: string; hint?: string; help?: ReactNode; children: ReactNode }) {
+/** `changed`: the value differs from the default; the label is highlighted. */
+export function Field({ label, hint, help, children, changed }: { label: string; hint?: string; help?: ReactNode; children: ReactNode; changed?: boolean }) {
   return (
     <label className="field" title={hint}>
-      <span className="field-label">
+      <span className={changed ? "field-label changed" : "field-label"}>
         {label}
         {help}
       </span>
@@ -89,16 +91,17 @@ export function CommitText({ value, onCommit, placeholder }: { value: string; on
 export function ParamField({ def, value, onChange, help }: { def: ParamDef; value: ParamValue | undefined; onChange: (v: ParamValue) => void; help?: ReactNode }) {
   const v = value ?? def.default;
   const label = def.label ?? def.name;
+  const changed = isParamChanged(def, value);
   switch (def.type) {
     case "bool":
       return (
-        <Field label={label} hint={def.description} help={help}>
+        <Field label={label} hint={def.description} help={help} changed={changed}>
           <input type="checkbox" checked={Boolean(v)} onChange={(e) => onChange(e.target.checked)} />
         </Field>
       );
     case "enum":
       return (
-        <Field label={label} hint={def.description} help={help}>
+        <Field label={label} hint={def.description} help={help} changed={changed}>
           <select value={String(v)} onChange={(e) => onChange(e.target.value)}>
             {!def.options?.some((o) => o.value === String(v)) && <option value={String(v)}>{String(v)}</option>}
             {def.options?.map((o) => (
@@ -112,7 +115,7 @@ export function ParamField({ def, value, onChange, help }: { def: ParamDef; valu
     case "int":
     case "float":
       return (
-        <Field label={label} hint={def.description} help={help}>
+        <Field label={label} hint={def.description} help={help} changed={changed}>
           <span className="num">
             {def.min !== undefined && def.max !== undefined && (
               <input
@@ -137,7 +140,7 @@ export function ParamField({ def, value, onChange, help }: { def: ParamDef; valu
       );
     case "file":
       return (
-        <Field label={label} hint={def.description} help={help}>
+        <Field label={label} hint={def.description} help={help} changed={changed}>
           <span className="file-field">
             <CommitText value={String(v)} onCommit={onChange} placeholder={def.placeholder} />
             <button
@@ -155,7 +158,7 @@ export function ParamField({ def, value, onChange, help }: { def: ParamDef; valu
       );
     default:
       return (
-        <Field label={label} hint={def.description} help={help}>
+        <Field label={label} hint={def.description} help={help} changed={changed}>
           <input type="text" value={String(v)} placeholder={def.placeholder} onChange={(e) => onChange(e.target.value)} />
         </Field>
       );
@@ -182,10 +185,20 @@ export function KVTable({ rows, onChange, keyPlaceholder = "key", valuePlacehold
   );
 }
 
-export function Section({ title, help, children, collapsed }: { title: string; help?: ReactNode; children: ReactNode; collapsed?: boolean }) {
+/**
+ * Collapsible panel. `collapsed` is how it starts when nothing in it is `changed`; a panel
+ * with changes starts open and opens when one appears (as when `collapsed` turns false). It never closes by itself, so a
+ * panel does not fold away while a value in it is set back to the default.
+ */
+export function Section({ title, help, children, collapsed, changed }: { title: string; help?: ReactNode; children: ReactNode; collapsed?: boolean; changed?: boolean }) {
+  const shouldOpen = !collapsed || !!changed;
+  const [open, setOpen] = useState(shouldOpen);
+  useEffect(() => {
+    if (shouldOpen) setOpen(true);
+  }, [shouldOpen]);
   return (
-    <details className="section" open={!collapsed}>
-      <summary>
+    <details className="section" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className={changed ? "changed" : undefined} title={changed ? "Has settings that differ from the default" : undefined}>
         {title}
         {help}
       </summary>

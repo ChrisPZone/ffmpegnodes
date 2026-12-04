@@ -54,7 +54,7 @@ export function BatchSection({ id, d, setPath }: { id: string; d: InputNodeData;
   };
 
   return (
-    <Section title="Batch" collapsed={!items.length}>
+    <Section title="Batch" collapsed changed={items.length > 0}>
       {!items.length && <p className="muted small">Run this graph on more files: add files, or a pattern like C:/videos/*.mkv (** for subfolders).</p>}
       {items.map((it, i) => (
         <div key={i} className="row batch-item">

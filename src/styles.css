@@ -22,6 +22,9 @@
   --params-audio: #b33a33;
   --params-subtitle: #2f68a8;
 
+  /* Inspector settings that differ from the default, and the panels holding them */
+  --changed: #6fd3a3;
+
   color-scheme: dark;
   font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
   font-size: 13px;
@@ -267,6 +270,7 @@ code { background: var(--panel-2); padding: 0 3px; border-radius: 3px; }
 .section {
   border-top: 1px solid var(--border); padding: 6px 0;
   & summary { cursor: pointer; font-weight: 600; font-size: 12px; padding: 2px 0; color: #c7ccd6; }
+  & summary.changed { color: var(--changed); }
 }
 .section-body { padding: 6px 0 2px; }
 .selector-matches {
@@ -279,7 +283,10 @@ code { background: var(--panel-2); padding: 0 3px; border-radius: 3px; }
   & p { margin: 0 0 4px; line-height: 1.5; overflow-wrap: anywhere; }
 }
 .field { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 2px 8px; margin: 5px 0; }
-.field-label { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.field-label {
+  color: var(--muted); font-size: 12px; overflow-wrap: anywhere;
+  &.changed { color: var(--changed); font-weight: 600; }
+}
 .field-control {
   display: flex; min-width: 0;
   & > input:not([type="checkbox"]), & > select { width: 100%; min-width: 0; }

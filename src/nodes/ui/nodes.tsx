@@ -11,7 +11,7 @@ import { openPreview, renderPreview, usePreviews } from "../../ui/previews";
 import { useGraph, type AppNode } from "../../store/graph";
 import { resolveFormat } from "../../validation/compat";
 import { findPad, getPads, groupInputPads, HDR10PLUS_FRAMES, hdr10plusCopySource, nodeMedia, nodeTitle, slotSource, type InputPadGroupId } from "../defs";
-import { changedEncoderParams, getEncoderSchema, withDefaults } from "../defs/encoders";
+import { changedEncoderParams, getEncoderSchema, isParamChanged, withDefaults } from "../defs/encoders";
 import { defaultParams } from "../defs/filters";
 import { filterDefOf } from "../defs/generic";
 import { letterboxAutoDetectPath, LETTERBOX_ID } from "../../model/letterbox";
@@ -114,7 +114,7 @@ function FilterNode({ id, data, selected }: NodeProps<AppNode>) {
   const visible = (p: NonNullable<typeof def>["params"][number]) => !p.visibleIf || p.visibleIf({ ...defaultParams(def!.params), ...d.params });
   // generic nodes show every option that differs from ffmpeg's defaults (all of them, so screenshots show the whole setup)
   const face = d.generic
-    ? (def?.params.filter((p) => !p.ui && d.params[p.name] !== undefined && d.params[p.name] !== p.default) ?? [])
+    ? (def?.params.filter((p) => !p.ui && isParamChanged(p, d.params[p.name])) ?? [])
     : (def?.params.filter((p) => p.face && visible(p)) ?? []);
   return (
     <NodeShell id={id} title={nodeTitle(d)} subtitle={isLb ? (d.letterbox?.running ? "detecting…" : "crop") : d.generic ? (d.generic.help ? "ffmpeg filter" : d.generic.error ? "options unavailable" : "reading options…") : def?.ffName} media={nodeMedia(d)} selected={selected} inputs={pads.inputs} outputs={pads.outputs}>

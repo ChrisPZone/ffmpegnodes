@@ -13,7 +13,7 @@ import { defaultFlavor, formatCommand } from "../serializer/shellQuote";
 import { CopyButton } from "../ui/CopyButton";
 import { DEFAULT_AUTO_NAME, encoderDefaults, findPad, newEncoderParamsData, nodeTitle, slotSource } from "../nodes/defs";
 import { outputPath } from "../model/outputName";
-import { ENCODERS, encoderParamDocRef, getEncoderSchema, isParamVisible, withDefaults, type EncoderParamDef } from "../nodes/defs/encoders";
+import { ENCODERS, encoderParamDocRef, getEncoderSchema, isParamChanged, isParamVisible, withDefaults, type EncoderParamDef } from "../nodes/defs/encoders";
 import { paramDocRef } from "../nodes/defs/filters";
 import { filterDefOf } from "../nodes/defs/generic";
 import { LETTERBOX_ID } from "../model/letterbox";
@@ -62,7 +62,8 @@ export function Inspector() {
           ))}
         </ul>
       )}
-      <NodeInspector id={node.id} data={node.data} />
+      {/* keyed: panels pick their open state per node */}
+      <NodeInspector key={node.id} id={node.id} data={node.data} />
     </aside>
   );
 }
@@ -238,7 +239,10 @@ function InputInspector({ id, d }: { id: string; d: InputNodeData }) {
     if (d.path.trim()) void probeInput(id);
   };
   const isSeq = isSequencePattern(d.path);
-  const seqOpts = (["framerate", "start_number", "start_number_range", "pattern_type", "loop"] as const).some((k) => d.options[k]?.trim());
+  /** Input options are text; empty is ffmpeg's default. */
+  const set = (k: keyof InputOptions) => !!d.options[k]?.trim();
+  const seqOpts = (["framerate", "start_number", "start_number_range", "pattern_type", "loop"] as const).some(set);
+  const decodeOpts = (["ss", "t", "hwaccel", "hwaccel_device", "threads", "r"] as const).some(set) || d.options.gpuFrames === "off";
   return (
     <>
       <Section title="File">
@@ -266,7 +270,7 @@ function InputInspector({ id, d }: { id: string; d: InputNodeData }) {
       </Section>
       <BatchSection id={id} d={d} setPath={(p) => void setPath(p)} />
       {(isSeq || seqOpts || isImageFile(d.path)) && (
-        <Section title="Image sequence" collapsed={!isSeq && !seqOpts}>
+        <Section title="Image sequence" collapsed={!isSeq} changed={seqOpts}>
           {isSeq && (
             <div className="row">
               <span className={`small ${d.sequence?.missingCount ? "warning-text" : "muted"}`}>
@@ -276,16 +280,16 @@ function InputInspector({ id, d }: { id: string; d: InputNodeData }) {
               <button className="small" onClick={() => void rescan(d.path)}>Rescan</button>
             </div>
           )}
-          <Field label="Frame rate (-framerate)" help={inputHelp("framerate")}>
+          <Field label="Frame rate (-framerate)" help={inputHelp("framerate")} changed={set("framerate")}>
             <CommitText value={d.options.framerate} onCommit={(v) => setProbedOpt("framerate", v)} placeholder="25" />
           </Field>
-          <Field label="Start number" hint="Number of the first file" help={inputHelp("start_number")}>
+          <Field label="Start number" hint="Number of the first file" help={inputHelp("start_number")} changed={set("start_number")}>
             <CommitText value={d.options.start_number} onCommit={(v) => setProbedOpt("start_number", v)} placeholder="0" />
           </Field>
-          <Field label="Start number range" hint="How many numbers to try when looking for the first file" help={inputHelp("start_number_range")}>
+          <Field label="Start number range" hint="How many numbers to try when looking for the first file" help={inputHelp("start_number_range")} changed={set("start_number_range")}>
             <CommitText value={d.options.start_number_range} onCommit={(v) => setProbedOpt("start_number_range", v)} placeholder="5" />
           </Field>
-          <Field label="Pattern type" hint="glob needs an ffmpeg built with glob support (most Windows builds lack it)" help={inputHelp("pattern_type")}>
+          <Field label="Pattern type" hint="glob needs an ffmpeg built with glob support (most Windows builds lack it)" help={inputHelp("pattern_type")} changed={set("pattern_type")}>
             <select value={d.options.pattern_type} onChange={(e) => setProbedOpt("pattern_type", e.target.value)}>
               <option value="">Default</option>
               <option value="sequence">sequence (%04d)</option>
@@ -293,7 +297,7 @@ function InputInspector({ id, d }: { id: string; d: InputNodeData }) {
               <option value="none">none (one file)</option>
             </select>
           </Field>
-          <Field label="Loop" hint="Repeats the images forever: set a duration (-t) or end the output with the shortest stream" help={inputHelp("loop")}>
+          <Field label="Loop" hint="Repeats the images forever: set a duration (-t) or end the output with the shortest stream" help={inputHelp("loop")} changed={set("loop")}>
             <select value={d.options.loop} onChange={(e) => setProbedOpt("loop", e.target.value)}>
               <option value="">Off</option>
               <option value="1">On</option>
@@ -306,14 +310,14 @@ function InputInspector({ id, d }: { id: string; d: InputNodeData }) {
           <ExrLayerField d={d} onChange={(v) => setProbedOpt("exr_layer", v)} />
         </Section>
       )}
-      <Section title="Seek / trim / decoder" collapsed={!d.options.ss && !d.options.t && !d.options.hwaccel && !d.options.threads && !d.options.r}>
-        <Field label="Start (-ss)" hint="Input seek, e.g. 00:01:30 or 90" help={inputHelp("ss")}>
+      <Section title="Seek / trim / decoder" collapsed changed={decodeOpts}>
+        <Field label="Start (-ss)" hint="Input seek, e.g. 00:01:30 or 90" help={inputHelp("ss")} changed={set("ss")}>
           <input type="text" value={d.options.ss} onChange={(e) => setOpt("ss", e.target.value)} />
         </Field>
-        <Field label="Duration (-t)" help={inputHelp("t")}>
+        <Field label="Duration (-t)" help={inputHelp("t")} changed={set("t")}>
           <input type="text" value={d.options.t} onChange={(e) => setOpt("t", e.target.value)} />
         </Field>
-        <Field label="HW decode (-hwaccel)" help={inputHelp("hwaccel")}>
+        <Field label="HW decode (-hwaccel)" help={inputHelp("hwaccel")} changed={set("hwaccel")}>
           <select value={d.options.hwaccel} onChange={(e) => setOpt("hwaccel", e.target.value)}>
             {HWACCELS.map((h) => (
               <option key={h} value={h}>{h || "none (software)"}</option>
@@ -322,7 +326,7 @@ function InputInspector({ id, d }: { id: string; d: InputNodeData }) {
         </Field>
         {d.options.hwaccel === "cuda" && <CudaInputOptions id={id} d={d} setOpt={setOpt} />}
         {d.options.hwaccel && d.options.hwaccel !== "cuda" && d.options.hwaccel !== "auto" && (
-          <Field label="Device (-hwaccel_device)" hint="Leave empty for the system default" help={inputHelp("hwaccel_device")}>
+          <Field label="Device (-hwaccel_device)" hint="Leave empty for the system default" help={inputHelp("hwaccel_device")} changed={set("hwaccel_device")}>
             <input
               type="text"
               value={d.options.hwaccel_device}
@@ -331,10 +335,10 @@ function InputInspector({ id, d }: { id: string; d: InputNodeData }) {
             />
           </Field>
         )}
-        <Field label="Decoder threads" help={inputHelp("threads")}>
+        <Field label="Decoder threads" help={inputHelp("threads")} changed={set("threads")}>
           <input type="text" value={d.options.threads} onChange={(e) => setOpt("threads", e.target.value)} placeholder="auto" />
         </Field>
-        <Field label="Force frame rate (-r)" help={inputHelp("r")}>
+        <Field label="Force frame rate (-r)" help={inputHelp("r")} changed={set("r")}>
           <input type="text" value={d.options.r} onChange={(e) => setOpt("r", e.target.value)} placeholder="from file" />
         </Field>
       </Section>
@@ -381,7 +385,7 @@ function CudaInputOptions({ id, d, setOpt }: { id: string; d: InputNodeData; set
   return (
     <>
       <GpuSelect label="GPU (-hwaccel_device)" value={d.options.hwaccel_device} onChange={(v) => setOpt("hwaccel_device", v)} help={inputHelp("hwaccel_device")} />
-      <Field label="Keep frames on GPU" hint="Auto adds -hwaccel_output_format cuda when every consumer of the decoded video runs on the GPU">
+      <Field label="Keep frames on GPU" changed={d.options.gpuFrames === "off"} hint="Auto adds -hwaccel_output_format cuda when every consumer of the decoded video runs on the GPU">
         <select value={d.options.gpuFrames} onChange={(e) => setOpt("gpuFrames", e.target.value)}>
           <option value="auto">Auto</option>
           <option value="off">Off</option>
@@ -434,10 +438,11 @@ function FilterInspector({ id, d }: { id: string; d: FilterNodeData }) {
   };
   const filterHelp = (name: string) => <HelpButton label={`Help for the ${name} filter`}>{() => <FilterHelpContent filter={name} fallback={def.description} />}</HelpButton>;
   const visible = def.params.filter((p) => isParamVisible(p, d.params));
-  if (d.defId === LETTERBOX_ID) return <LetterboxInspector id={id} d={d} fields={visible.map(field)} />;
+  const changed = (p: (typeof def.params)[number]) => isParamChanged(p, d.params[p.name]);
+  if (d.defId === LETTERBOX_ID) return <LetterboxInspector id={id} d={d} fields={visible.map(field)} settingsChanged={visible.slice(2).some(changed)} />;
   if (!d.generic) {
     return (
-      <Section title={`${def.ffName} options`} help={filterHelp(def.ffName)}>
+      <Section title={`${def.ffName} options`} help={filterHelp(def.ffName)} changed={visible.some(changed)}>
         <p className="muted small">{def.description}</p>
         {visible.map(field)}
       </Section>
@@ -445,14 +450,14 @@ function FilterInspector({ id, d }: { id: string; d: FilterNodeData }) {
   }
   // generic node: options read from ffmpeg, pad settings and raw text apart
   const g = d.generic;
-  const changed = (p: (typeof def.params)[number]) => d.params[p.name] !== undefined && d.params[p.name] !== p.default;
   const options = visible.filter((p) => !p.ui && p.name !== "enable");
   const q = optQuery.trim().toLowerCase();
   const shown = q ? options.filter((p) => p.name.toLowerCase().includes(q) || (p.description ?? "").toLowerCase().includes(q)) : options;
   const padParams = visible.filter((p) => p.ui && p.name !== "_raw");
+  const advanced = visible.filter((p) => p.name === "enable" || p.name === "_raw");
   return (
     <>
-      <Section title={`${g.name} options`} help={filterHelp(g.name)}>
+      <Section title={`${g.name} options`} help={filterHelp(g.name)} changed={options.some(changed)}>
         <p className="muted small">{def.description}</p>
         {!g.help && !g.error && <p className="muted small">Reading options from ffmpeg…</p>}
         {g.error && <p className="error-text small">{g.error}</p>}
@@ -467,13 +472,13 @@ function FilterInspector({ id, d }: { id: string; d: FilterNodeData }) {
           </button>
         )}
       </Section>
-      {padParams.length > 0 && <Section title="Pads">{padParams.map(field)}</Section>}
-      <Section title="Advanced">{visible.filter((p) => p.name === "enable" || p.name === "_raw").map(field)}</Section>
+      {padParams.length > 0 && <Section title="Pads" changed={padParams.some(changed)}>{padParams.map(field)}</Section>}
+      <Section title="Advanced" collapsed changed={advanced.some(changed)}>{advanced.map(field)}</Section>
     </>
   );
 }
 
-function LetterboxInspector({ id, d, fields }: { id: string; d: FilterNodeData; fields: ReactNode[] }) {
+function LetterboxInspector({ id, d, fields, settingsChanged }: { id: string; d: FilterNodeData; fields: ReactNode[]; settingsChanged: boolean }) {
   const detect = useGraph((s) => s.detectLetterbox);
   const st = d.letterbox;
   const base = (p: string) => p.split(/[\\/]/).pop() ?? p;
@@ -495,7 +500,7 @@ function LetterboxInspector({ id, d, fields }: { id: string; d: FilterNodeData; 
         {st?.error && <p className="error-text small">{st.error}</p>}
         {fields.slice(0, 2)}
       </Section>
-      <Section title="Detection settings">{fields.slice(2)}</Section>
+      <Section title="Detection settings" collapsed changed={settingsChanged}>{fields.slice(2)}</Section>
     </>
   );
 }
@@ -596,6 +601,7 @@ function EncoderParamsInspector({ id, d }: { id: string; d: EncoderParamsNodeDat
   const visible = schema.params.filter((p) => isParamVisible(p, withDefaults(schema, d.params)));
   const main = visible.filter((p) => p.face);
   const rest = visible.filter((p) => !p.face);
+  const changed = (p: EncoderParamDef) => isParamChanged(p, d.params[p.name]);
   const setParam = (name: string, v: string | number | boolean) => update({ params: { ...d.params, [name]: v } });
   const help = (p: EncoderParamDef) => {
     const option = encoderParamDocRef(p);
@@ -607,7 +613,7 @@ function EncoderParamsInspector({ id, d }: { id: string; d: EncoderParamsNodeDat
       <p className="muted small">
         {users === 0 ? "Not connected to an encoder yet: wire its output to the top pad of encoders." : `Used by ${users} encoder${users > 1 ? "s" : ""}.`}
       </p>
-      <Section title="Codec" help={<HelpButton label={`Help for the ${d.codec} encoder`}>{() => <EncoderHelpContent codec={d.codec} />}</HelpButton>}>
+      <Section title="Codec" changed={main.some(changed)} help={<HelpButton label={`Help for the ${d.codec} encoder`}>{() => <EncoderHelpContent codec={d.codec} />}</HelpButton>}>
         <Field label="Encoder">
           <select value={d.codec} onChange={(e) => setCodec(e.target.value)}>
             <optgroup label="With presets">
@@ -645,13 +651,13 @@ function EncoderParamsInspector({ id, d }: { id: string; d: EncoderParamsNodeDat
         )}
       </Section>
       {rest.length > 0 && (
-        <Section title="Advanced" collapsed>
+        <Section title="Advanced" collapsed changed={rest.some(changed)}>
           {rest.map((p) => (
             <ParamField key={p.name} def={p} value={d.params[p.name]} onChange={(v) => setParam(p.name, v)} help={help(p)} />
           ))}
         </Section>
       )}
-      <Section title="Extra options" collapsed={d.extra.length === 0}>
+      <Section title="Extra options" collapsed changed={d.extra.length > 0}>
         <p className="muted small">Emitted as <code>-key:{d.media[0]}:N value</code> with this stream's specifier.</p>
         <KVTable rows={d.extra} onChange={(extra) => update({ extra })} keyPlaceholder="g" valuePlaceholder="250" />
       </Section>
@@ -834,7 +840,7 @@ function MuxerInspector({ id, d }: { id: string; d: MuxerNodeData }) {
           );
         })}
       </Section>
-      <Section title="Global metadata" collapsed={d.metadata.length === 0}>
+      <Section title="Global metadata" collapsed changed={d.metadata.length > 0}>
         <KVTable rows={d.metadata} onChange={(metadata) => update({ metadata })} keyPlaceholder="title" valuePlaceholder="My movie" />
       </Section>
     </>
@@ -885,7 +891,7 @@ function Hdr10PlusInspector({ id, d }: { id: string; d: Hdr10PlusNodeData }) {
           onChange={(v) => update({ jsonPath: String(v) })}
         />
       ) : (
-        <Section title="Analysis">
+        <Section title="Analysis" changed={HDR10PLUS_ANALYSIS.some((p) => isParamVisible(p, values) && isParamChanged(p, values[p.name]))}>
           {HDR10PLUS_ANALYSIS.filter((p) => isParamVisible(p, values)).map((p) => (
             <ParamField key={p.name} def={p} value={values[p.name]} onChange={(v) => update({ [p.name]: v } as Partial<Hdr10PlusNodeData>)} />
           ))}

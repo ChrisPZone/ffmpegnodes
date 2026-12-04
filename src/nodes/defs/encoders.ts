@@ -1,6 +1,6 @@
 // Encoder schemas for milestone 1. Unknown encoders fall back to a generic schema plus
 // a free key/value table; milestone 2 generates schemas from `ffmpeg -h encoder=<name>`.
-import type { EncoderMedia, ParamDef, ParamValues } from "../../model/types";
+import type { EncoderMedia, ParamDef, ParamValue, ParamValues } from "../../model/types";
 
 export interface EncoderParamDef extends ParamDef {
   /** ffmpeg option name without the dash; "" = UI-only (e.g. the rate-control mode). */
@@ -902,6 +902,11 @@ export function isParamVisible(p: ParamDef, values: ParamValues): boolean {
   return !p.visibleIf || p.visibleIf(values);
 }
 
+/** A value that is set and differs from the param's default (compared as text, so 5 equals "5"). */
+export function isParamChanged(p: ParamDef, value: ParamValue | undefined): boolean {
+  return value !== undefined && String(value) !== String(p.default ?? "");
+}
+
 /**
  * The settings a parameters node lists on its face: visible, not the default, and not already
  * in the summary line.
@@ -909,5 +914,5 @@ export function isParamVisible(p: ParamDef, values: ParamValues): boolean {
 export function changedEncoderParams(schema: EncoderSchema, params: ParamValues): EncoderParamDef[] {
   const values = withDefaults(schema, params);
   const inSummary = new Set(schema.summary ? (schema.summaryParams ?? []) : []);
-  return schema.params.filter((p) => !inSummary.has(p.name) && isParamVisible(p, values) && String(values[p.name] ?? "") !== String(p.default ?? ""));
+  return schema.params.filter((p) => !inSummary.has(p.name) && isParamVisible(p, values) && isParamChanged(p, values[p.name] ?? ""));
 }
