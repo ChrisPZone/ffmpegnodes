@@ -404,6 +404,19 @@ code { background: var(--panel-2); padding: 0 3px; border-radius: 3px; }
   & .field-control { gap: 6px; }
 }
 
+/* ---------------------------------------------------------------- paste command */
+.modal.import-command {
+  width: 620px; max-height: calc(100vh - 60px); display: flex; flex-direction: column; gap: 8px;
+  & textarea { width: 100%; box-sizing: border-box; resize: vertical; font: 12px/1.5 "JetBrains Mono", Consolas, Menlo, monospace; }
+  & .field { grid-template-columns: 70px 1fr; }
+  & .field-control { gap: 6px; }
+}
+.import-notes {
+  margin: 0; padding-left: 18px; max-height: 30vh; overflow-y: auto; color: var(--muted);
+  & li.error { color: var(--error); }
+  & li.warning { color: var(--warning); }
+}
+
 /* Job popups */
 .job-panel {
   position: fixed; display: flex; flex-direction: column; max-height: calc(100vh - 70px);

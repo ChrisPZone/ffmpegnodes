@@ -22,6 +22,7 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
 - HDR10+ node: measures the video and adds HDR10+ dynamic metadata to HEVC or AV1, on the CPU or with NVENC
 - Preview nodes: see one frame at any point of the graph, with zoom and pan
 - Wizard that builds a complete recode graph in four steps
+- Paste an ffmpeg command (from a forum, a script or an AI chat) and get it as nodes
 - Live command preview, copyable for PowerShell or other shells
 - Parallel jobs, each with progress, speed, time left and GPU/CPU per stage
 - Quick-add, duplicate, save/load with autosave
@@ -110,6 +111,11 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
   4. Choose subtitle streams.
 
   The stream lists have All / None / Invert. *Reusable* on each step puts the streams behind Stream Selectors, so the graph also works with other files; reusable audio uses one selector that takes the best stream per ticked language through one chain, and reusable subtitles use one selector that copies every subtitle stream like the ticked ones. The wizard remembers this choice. It then builds the complete, wired graph in tidy columns: Input → (selectors →) filters → parameters → encoders → Output.
+- **Paste command** (*Paste command…* in the toolbar): paste an ffmpeg command, written for bash, PowerShell or cmd, line breaks included. Its inputs, filters, encoders and outputs are added below the current graph, wired and selected.
+  - Set the real files in the dialog when the command uses placeholders like `input.mp4`.
+  - Filters become their curated node when it writes the same filter text, otherwise a generic node. `split`, `hwupload` and `hwdownload` are left out, because ffmpegnodes adds them where they are needed.
+  - Without `-map`, ffmpeg's own stream choice and default codecs are used.
+  - The dialog lists everything it leaves out or changes, e.g. muxer options that have no place on a node.
 - **Editing:**
   - **Quick-add:** press Tab or double-click the canvas, or drop a wire on empty space to add a node that is already connected.
   - **Duplicate:** Ctrl+D copies the selected nodes with their settings. Ctrl+Shift+D also copies their incoming wires.
@@ -186,6 +192,7 @@ cd src-tauri && cargo test
 | `scripts/` | `gen-docs.ts` (regenerates the bundled docs), `release-prep.mjs`, `check-filter-docs.mjs` |
 | `src/nodes/ui/`, `src/inspector/`, `src/ui/` | React Flow nodes, Inspector panel, canvas, palette, quick-add, dock, toolbar |
 | `src/wizard/` | recode wizard: dialog and graph builder with column layout |
+| `src/import/` | pasted command → graph: shell tokenizer, filtergraph parser, option parser, graph builder |
 | `src/batch/` | batch runs: per-file preparation (probe, bars, sequence, EXR layer), GPU lanes, the queue |
 | `src/store/` | zustand store, duplicate, project files, autosave |
 | `src/ipc/` | typed Tauri bridge and the browser mock |

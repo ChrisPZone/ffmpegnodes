@@ -155,6 +155,8 @@ interface State {
   /** Changes only the canvas zoom step (no ffmpeg reload). */
   setZoomStep: (percent: number) => void;
   setGraph: (g: Graph, projectPath?: string) => void;
+  /** Adds a graph's nodes and wires (they may wire to existing nodes) as the new selection; the view re-fits. */
+  insertGraph: (g: Graph) => void;
   addJob: (job: JobState) => void;
   updateJob: (id: string, fn: (j: JobState) => Partial<JobState>) => void;
   removeJob: (id: string) => void;
@@ -181,6 +183,18 @@ function saveSettings(settings: Settings) {
 const topZ = (jobs: JobState[], batches: BatchState[]) => [...jobs, ...batches].reduce((m, j) => Math.max(m, j.z), 0);
 /** Parsed filter help per ffmpeg path + filter name, shared by all nodes of a session. */
 const helpCache = new Map<string, Promise<FilterHelp>>();
+
+/** `ffmpeg -h filter=<name>`, parsed; one read per ffmpeg and filter per session. */
+export function filterHelpFor(name: string, settings: Settings): Promise<FilterHelp> {
+  const k = `${settings.ffmpegPath}|${name}`;
+  let p = helpCache.get(k);
+  if (!p) {
+    p = ipc.filterHelp(name, settings).then(parseFilterHelp);
+    helpCache.set(k, p);
+    p.catch(() => helpCache.delete(k)); // retry next time
+  }
+  return p;
+}
 const AUTOSAVE_KEY = storageKey("autosave");
 
 /**
@@ -406,13 +420,7 @@ export const useGraph = create<State>((set, get) => ({
     const spec = node?.data.kind === "filter" ? node.data.generic : undefined;
     if (!spec || spec.help || spec.error) return;
     const name = spec.name;
-    const k = `${get().settings.ffmpegPath}|${name}`;
-    let p = helpCache.get(k);
-    if (!p) {
-      p = ipc.filterHelp(name, get().settings).then(parseFilterHelp);
-      helpCache.set(k, p);
-      p.catch(() => helpCache.delete(k)); // retry on the next node
-    }
+    const p = filterHelpFor(name, get().settings);
     const apply = (patch: { help?: FilterHelp; error?: string }) =>
       get().updateData(id, (d) => (d.kind === "filter" && d.generic?.name === name && !d.generic.help ? { ...d, generic: { ...d.generic, ...patch } } : d));
     try {
@@ -454,6 +462,12 @@ export const useGraph = create<State>((set, get) => ({
   setGraph: (g, projectPath) => {
     const nodes: AppNode[] = g.nodes.map((n) => ({ id: n.id, type: `ff-${n.data.kind}`, position: n.position, data: n.data }));
     set({ ...reconcile(nodes, g.edges.map((e) => ({ ...e }))), selectedId: undefined, projectPath, fitNonce: get().fitNonce + 1 });
+  },
+
+  insertGraph: (g) => {
+    const added: AppNode[] = g.nodes.map((n) => ({ id: n.id, type: `ff-${n.data.kind}`, position: n.position, data: n.data, selected: true }));
+    const next = [...get().nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), ...added];
+    set({ ...reconcile(next, [...get().edges, ...g.edges.map((e) => ({ ...e }))]), selectedId: undefined, fitNonce: get().fitNonce + 1 });
   },
 
   addJob: (job) => set({ jobs: [...get().jobs, { ...job, z: topZ(get().jobs, get().batches) + 1 }], logJobId: job.id, logNonce: get().logNonce + 1 }),

@@ -10,6 +10,7 @@ import { statusClass, statusText } from "./JobPanels";
 import { deviceSummary } from "../model/devices";
 import { DEFAULT_ZOOM_STEP, ZOOM_STEP_RANGE } from "./wheelZoom";
 import { WizardDialog } from "../wizard/WizardDialog";
+import { ImportCommandDialog } from "./ImportCommandDialog";
 import { RELEASES_URL } from "../ipc/updater";
 import { checkUpdates, installUpdate, useUpdates } from "./updates";
 
@@ -37,6 +38,7 @@ export function Toolbar() {
   const projectPath = useGraph((s) => s.projectPath);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const updates = useUpdates();
   const showUpdate = !missing && !settingsOpen && updates.update && updates.dismissed !== updates.update.version && updates.status !== "latest" && updates.status !== "checking";
 
@@ -95,6 +97,7 @@ export function Toolbar() {
       <button onClick={newWindow} title="Open another ffmpegnodes window with its own graph (Ctrl+Shift+N)">New window</button>
       <button onClick={newProject}>New graph</button>
       <button onClick={() => setWizardOpen(true)} title="Build a recode graph for one file step by step">Wizard…</button>
+      <button onClick={() => setImportOpen(true)} title="Turn an ffmpeg command into nodes, added to this graph">Paste command…</button>
       <button onClick={open}>Open…</button>
       <button onClick={() => (projectPath ? save(projectPath) : saveAs())}>Save</button>
       <button onClick={saveAs}>Save as…</button>
@@ -172,6 +175,7 @@ export function Toolbar() {
         )}
       </span>
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
+      {importOpen && <ImportCommandDialog onClose={() => setImportOpen(false)} />}
       {wizardOpen && (
         <WizardDialog
           onClose={() => setWizardOpen(false)}
