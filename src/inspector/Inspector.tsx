@@ -204,6 +204,7 @@ function InputInspector({ id, d }: { id: string; d: InputNodeData }) {
       x.kind === "input" && x.path.trim() === path.trim()
         ? { ...x, sequence: seq ?? undefined, options: seq && !x.options.start_number.trim() ? { ...x.options, start_number: String(seq.first) } : x.options }
         : x,
+      { history: false },
     );
   };
 
@@ -487,7 +488,13 @@ function LetterboxInspector({ id, d, fields, settingsChanged }: { id: string; d:
       <Section title="Black bars">
         <p className="muted small">Grabs frames spread over the Input file, finds the rows with picture, and crops the black bars above and below.</p>
         <div className="row">
-          <button onClick={() => void detect(id)} disabled={st?.running}>
+          <button
+            onClick={() => {
+              useGraph.getState().recordStep();
+              void detect(id);
+            }}
+            disabled={st?.running}
+          >
             {st?.running ? "Detecting…" : st?.path ? "Detect again" : "Detect"}
           </button>
         </div>

@@ -13,6 +13,7 @@ import { previewsFor } from "./addPreview";
 import { insertHdr10Plus } from "./addHdr10Plus";
 import { insertSelectors } from "./addSelectors";
 import { readStored, storageKey } from "./storage";
+import { emptyHistory, pushStep, restoreEdges, restoreNodes, stepBack, stepForward, type History, type Snapshot } from "./history";
 import type { OutStreamInfo, ProgressInfo } from "../ui/jobInfo";
 import type { JobDevices } from "../model/devices";
 
@@ -118,6 +119,10 @@ interface State {
   toast?: string;
   /** Bumped when the whole graph is replaced; the canvas re-fits the view. */
   fitNonce: number;
+  /** Undo / redo steps of this window (see store/history). */
+  history: History;
+  /** The opened document the graph belongs to; New / Open / Wizard start a new one. */
+  doc: number;
 
   onNodesChange: (c: NodeChangeset<AppNode>) => void;
   onEdgesChange: (c: EdgeChangeset) => void;
@@ -137,7 +142,11 @@ interface State {
   addSelectors: (inputId: string) => void;
   /** Deletes nodes and their wires. */
   removeNodes: (ids: string[]) => void;
-  updateData: (id: string, patch: Partial<NodeData> | ((d: NodeData) => NodeData)) => void;
+  /**
+   * Changes a node's data. It is an undo step, merged into the open field edit while a text field
+   * has focus; pass `history: false` for results of background work (probe, detection …).
+   */
+  updateData: (id: string, patch: Partial<NodeData> | ((d: NodeData) => NodeData), opts?: { history?: false }) => void;
   select: (id?: string) => void;
   applyFix: (fix: QuickFix) => void;
   probeInput: (id: string) => Promise<void>;
@@ -154,7 +163,8 @@ interface State {
   setSettings: (s: Settings) => void;
   /** Changes only the canvas zoom step (no ffmpeg reload). */
   setZoomStep: (percent: number) => void;
-  setGraph: (g: Graph, projectPath?: string) => void;
+  /** Replaces the graph (New / Open / Wizard); an undo step unless `history` is false. */
+  setGraph: (g: Graph, projectPath?: string, opts?: { history?: false }) => void;
   /** Adds a graph's nodes and wires (they may wire to existing nodes) as the new selection; the view re-fits. */
   insertGraph: (g: Graph) => void;
   addJob: (job: JobState) => void;
@@ -169,6 +179,13 @@ interface State {
   removeBatch: (id: string) => void;
   focusBatch: (id: string) => void;
   showToast: (msg?: string) => void;
+  undo: () => void;
+  redo: () => void;
+  /** Records the graph as it is now as an undo step, before an edit that is not a store action. */
+  recordStep: () => void;
+  /** A text field got focus: its changes until `endFieldEdit` become one undo step. */
+  beginFieldEdit: () => void;
+  endFieldEdit: () => void;
 }
 
 const SETTINGS_KEY = storageKey("settings");
@@ -247,267 +264,354 @@ export function reconcile(nodes: AppNode[], edges: Edge[]): { nodes: AppNode[]; 
 
 let idCounter = Date.now() % 100000;
 export const newId = (kind: string) => `${kind}-${(idCounter++).toString(36)}`;
+let docCounter = 0;
 
-export const useGraph = create<State>((set, get) => ({
-  nodes: [],
-  edges: [],
-  fitNonce: 0,
-  jobs: [],
-  batches: [],
-  logNonce: 0,
-  settings: loadJSON<Settings>(SETTINGS_KEY) ?? { ffmpegPath: "", ffprobePath: "" },
+export const useGraph = create<State>((set, get) => {
+  /** A focused text field: the graph before its first change, once there was one. */
+  let edit: { before?: Snapshot } | undefined;
+  /** One user action can call several store actions in a row (delete: nodes, then wires); they make one step. */
+  let stepOpen = false;
+  /** A node drag is one step, recorded when it starts. */
+  let dragging = false;
 
-  onNodesChange: (changes) => {
-    const nodes = changes.applyTo(get().nodes);
-    const removed = changes.getByType("remove").length > 0;
-    const selects = changes.getByType("select");
-    const sel = selects.find((c) => c.selected);
-    const desel = selects.find((c) => !c.selected && c.id === get().selectedId);
-    const selectedId = sel ? sel.id : desel ? undefined : get().selectedId;
-    if (removed) set({ ...reconcile(nodes, get().edges), selectedId: nodes.some((n) => n.id === selectedId) ? selectedId : undefined });
-    else set({ nodes, selectedId });
-  },
-
-  onEdgesChange: (changes) => {
-    const edges = changes.applyTo(get().edges);
-    set(reconcile(get().nodes, edges));
-  },
-
-  onConnect: (c) => {
-    const { nodes, edges } = get();
-    const check = checkConnection({ nodes: nodes as GNode[], edges }, c);
-    if (!check.ok) {
-      if (check.reason) get().showToast(check.reason);
+  const snapshot = (): Snapshot => ({ nodes: get().nodes, edges: get().edges, doc: get().doc });
+  const push = (s: Snapshot) => set({ history: pushStep(get().history, s) });
+  /** Records the open field edit's step; the field stays open for further typing. */
+  const flushEdit = () => {
+    if (!edit?.before) return;
+    push(edit.before);
+    edit.before = undefined;
+  };
+  /** Call before changing nodes or edges. `field`: a data change, which a focused text field collects. */
+  const record = (field = false) => {
+    if (field && edit) {
+      edit.before ??= snapshot();
       return;
     }
-    // An input pad takes one connection: replace whatever was there.
-    const others = edges.filter((e) => !(e.target === c.target && e.targetHandle === c.targetHandle));
-    const next = addEdge({ ...c, id: `e-${c.source}.${c.sourceHandle}-${c.target}.${c.targetHandle}` }, others);
-    set(reconcile(nodes, next));
-  },
-
-  addNode: (data, position, opts) => {
-    const id = newId(data.kind);
-    const nodes: AppNode[] = [...get().nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), { id, type: `ff-${data.kind}`, position, data, selected: true }];
-    let edges = get().edges;
-    if (data.kind === "encoder" && opts?.withParams !== false) {
-      // every encoder starts with its own settings node, up-left of it
-      const pid = newId("encparams");
-      nodes.push({ id: pid, type: "ff-encparams", position: { x: position.x - 250, y: position.y - 60 }, data: newEncoderParamsData(data.media) });
-      edges = [...edges, { id: `e-${pid}.${PARAMS_PAD}-${id}.${PARAMS_PAD}`, source: pid, sourceHandle: PARAMS_PAD, target: id, targetHandle: PARAMS_PAD }];
-    }
-    set({ nodes, edges, selectedId: id });
-    return id;
-  },
-
-  duplicate: (opts) => {
-    const { nodes, edges, selectedId } = get();
-    const ids = opts?.ids ?? (nodes.some((n) => n.selected) ? nodes.filter((n) => n.selected).map((n) => n.id) : selectedId ? [selectedId] : []);
-    if (!ids.length) return [];
-    const r = duplicateNodes(nodes, edges, ids, { withInputs: opts?.withInputs, newId });
-    const copies = r.nodes.map((n) => ({ ...n, selected: true }));
-    const next = [...nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), ...copies];
-    set({ ...reconcile(next, [...edges, ...(r.edges as Edge[])]), selectedId: r.newIds[0] });
-    return r.newIds;
-  },
-
-  addPreviews: (only) => {
-    const { nodes, edges, selectedId } = get();
-    const ids = only ?? (nodes.some((n) => n.selected) ? nodes.filter((n) => n.selected).map((n) => n.id) : selectedId ? [selectedId] : []);
-    const r = previewsFor(nodes as GNode[], ids, newId);
-    if (!r.nodes.length) {
-      if (ids.length) get().showToast("No video frames output on the selected node.");
-      return [];
-    }
-    const added: AppNode[] = r.nodes.map((n) => ({ ...n, type: "ff-preview", selected: true }) as AppNode);
-    const next = [...nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), ...added];
-    set({ ...reconcile(next, [...edges, ...(r.edges as Edge[])]), selectedId: added[0].id });
-    return added.map((n) => n.id);
-  },
-
-  addHdr10Plus: (encoderId) => {
-    const { nodes, edges } = get();
-    const r = insertHdr10Plus(nodes as GNode[], edges, encoderId, newId);
-    if (!r.id) return undefined;
-    const next = r.nodes.map((n) => (n.id === r.id ? { ...n, type: "ff-hdr10plus", selected: true } : (n as AppNode).selected ? { ...n, selected: false } : n)) as AppNode[];
-    set({ ...reconcile(next, r.edges as Edge[]), selectedId: r.id });
-    return r.id;
-  },
-
-  addSelectors: (inputId) => {
-    const { nodes, edges } = get();
-    const r = insertSelectors(nodes as GNode[], edges, inputId, newId);
-    if (!r.ids.length) return;
-    const next = r.nodes.map((n) => (r.ids.includes(n.id) ? { ...n, type: "ff-selector", selected: false } : n)) as AppNode[];
-    set(reconcile(next, r.edges as Edge[]));
-  },
-
-  removeNodes: (ids) => {
-    const nodes = get().nodes.filter((n) => !ids.includes(n.id));
-    const edges = get().edges.filter((e) => !ids.includes(e.source) && !ids.includes(e.target));
-    set({ ...reconcile(nodes, edges), selectedId: ids.includes(get().selectedId ?? "") ? undefined : get().selectedId });
-  },
-
-  updateData: (id, patch) => {
-    const nodes = get().nodes.map((n) => {
-      if (n.id !== id) return n;
-      const data = typeof patch === "function" ? patch(n.data) : ({ ...n.data, ...patch } as NodeData);
-      return { ...n, data };
-    });
-    set(reconcile(nodes, get().edges));
-  },
-
-  select: (id) => set({ selectedId: id, nodes: get().nodes.map((n) => ({ ...n, selected: n.id === id })) }),
-
-  applyFix: (fix) => get().updateData(fix.nodeId, fix.patch as Partial<NodeData>),
-
-  probeInput: async (id) => {
-    const node = get().nodes.find((n) => n.id === id);
-    if (!node || node.data.kind !== "input") return;
-    const path = node.data.path.trim();
-    if (!path) {
-      get().updateData(id, { probe: undefined, probeError: undefined, probing: false } as Partial<InputNodeData>);
+    flushEdit();
+    if (stepOpen) return;
+    stepOpen = true;
+    queueMicrotask(() => (stepOpen = false));
+    push(snapshot());
+  };
+  const restore = (history: History, to: Snapshot) => {
+    const s = get();
+    const nodes = restoreNodes(to.nodes, new Set(s.nodes.filter((n) => n.selected).map((n) => n.id)));
+    const edges = restoreEdges(to.edges, new Set(s.edges.filter((e) => e.selected).map((e) => e.id)));
+    const selectedId = nodes.some((n) => n.id === s.selectedId) ? s.selectedId : undefined;
+    if (to.doc === s.doc) {
+      set({ nodes, edges, selectedId, history });
       return;
     }
-    get().updateData(id, { probing: true, probeError: undefined } as Partial<InputNodeData>);
-    try {
-      const probe = await ipc.probeFile(path, get().settings, inputDemuxArgs(node.data.options, path));
-      get().updateData(id, (d) => (d.kind === "input" && d.path.trim() === path ? { ...d, probe, probedPath: path, probing: false, probeError: undefined } : d));
-    } catch (e) {
-      get().updateData(id, (d) => (d.kind === "input" && d.path.trim() === path ? { ...d, probe: undefined, probing: false, probeError: String(e) } : d));
-    }
-  },
+    // across New / Open: that document's project path comes back, and the view re-fits
+    const paths = { ...history.paths, [s.doc]: s.projectPath };
+    set({ nodes, edges, selectedId, doc: to.doc, projectPath: paths[to.doc], fitNonce: s.fitNonce + 1, history: { ...history, paths } });
+  };
 
-  loadCaps: async () => {
-    const settings = get().settings;
-    await Promise.all([
-      ipc.getCapabilities(settings).then(
-        (caps) => set({ caps, capsError: undefined }),
-        (e) => set({ caps: undefined, capsError: String(e) }),
-      ),
-      ipc.ffprobeVersion(settings).then(
-        () => set({ ffprobeError: undefined }),
-        (e) => set({ ffprobeError: String(e) }),
-      ),
-    ]);
-  },
+  return {
+    nodes: [],
+    edges: [],
+    fitNonce: 0,
+    history: emptyHistory(),
+    doc: docCounter,
+    jobs: [],
+    batches: [],
+    logNonce: 0,
+    settings: loadJSON<Settings>(SETTINGS_KEY) ?? { ffmpegPath: "", ffprobePath: "" },
 
-  detectLetterbox: async (id) => {
-    const node = get().nodes.find((n) => n.id === id);
-    if (node?.data.kind !== "filter" || node.data.letterbox?.running) return;
-    const setState = (st: FilterNodeData["letterbox"], params?: Record<string, number>) =>
-      get().updateData(id, (d) => (d.kind === "filter" ? { ...d, letterbox: st, params: params ? { ...d.params, ...params } : d.params } : d));
-    const src = letterboxSource({ nodes: get().nodes as GNode[], edges: get().edges }, id);
-    const path = src?.input.data.path.trim() ?? "";
-    const duration = Number(src?.stream?.duration ?? src?.input.data.probe?.format.duration);
-    const width = src?.stream?.width ?? 0;
-    const height = src?.stream?.height ?? 0;
-    if (!src || !path || !width || !height) {
-      setState({ error: "Connect a probed video stream from an Input first." });
-      return;
-    }
-    setState({ ...node.data.letterbox, running: true, error: undefined });
-    try {
-      const r = await ipc.detectLetterbox({ path, inputArgs: inputDemuxArgs(src.input.data.options, path), duration, width, height, options: letterboxOptions(node.data.params) }, get().settings);
-      setState({ path, height: r.height, usable: r.usable, sampled: r.sampled, warning: r.warning ?? undefined }, { top: r.top, bottom: r.bottom });
-    } catch (e) {
-      setState({ error: String(e) });
-    }
-  },
+    onNodesChange: (changes) => {
+      const removed = changes.getByType("remove").length > 0;
+      const moves = changes.getByType("position");
+      const dragMove = moves.some((c) => c.dragging);
+      // a drag is one step, recorded when it starts; a move without a drag (arrow keys) is one each
+      const keyMove = !dragging && moves.some((c) => !c.dragging && c.position);
+      if (removed || changes.getByType("add").length || changes.getByType("replace").length || (dragMove && !dragging) || keyMove) record();
+      if (dragMove) dragging = true;
+      else if (moves.some((c) => c.dragging === false)) dragging = false;
+      const nodes = changes.applyTo(get().nodes);
+      const selects = changes.getByType("select");
+      const sel = selects.find((c) => c.selected);
+      const desel = selects.find((c) => !c.selected && c.id === get().selectedId);
+      const selectedId = sel ? sel.id : desel ? undefined : get().selectedId;
+      if (removed) set({ ...reconcile(nodes, get().edges), selectedId: nodes.some((n) => n.id === selectedId) ? selectedId : undefined });
+      else set({ nodes, selectedId });
+    },
 
-  loadFilterHelp: async (id) => {
-    const node = get().nodes.find((n) => n.id === id);
-    const spec = node?.data.kind === "filter" ? node.data.generic : undefined;
-    if (!spec || spec.help || spec.error) return;
-    const name = spec.name;
-    const p = filterHelpFor(name, get().settings);
-    const apply = (patch: { help?: FilterHelp; error?: string }) =>
-      get().updateData(id, (d) => (d.kind === "filter" && d.generic?.name === name && !d.generic.help ? { ...d, generic: { ...d.generic, ...patch } } : d));
-    try {
-      apply({ help: await p, error: undefined });
-    } catch (e) {
-      apply({ error: String(e) });
-    }
-  },
+    onEdgesChange: (changes) => {
+      if (changes.getByType("remove").length || changes.getByType("add").length || changes.getByType("replace").length) record();
+      const edges = changes.applyTo(get().edges);
+      set(reconcile(get().nodes, edges));
+    },
 
-  loadGpus: async (force) => {
-    const st = get().gpusState;
-    if (!force && (st === "loading" || st === "ok")) return;
-    set({ gpusState: "loading" });
-    if (!get().caps) await get().loadCaps();
-    const encoder = get().caps?.encoders.find((e) => /_nvenc$/.test(e.name))?.name;
-    if (!encoder) {
-      set({ gpus: undefined, gpusState: "error", gpusError: "This ffmpeg build has no NVIDIA (nvenc) encoder." });
-      return;
-    }
-    try {
-      set({ gpus: await ipc.listGpus(encoder, get().settings), gpusState: "ok", gpusError: undefined });
-    } catch (e) {
-      set({ gpus: undefined, gpusState: "error", gpusError: String(e) });
-    }
-  },
+    onConnect: (c) => {
+      const { nodes, edges } = get();
+      const check = checkConnection({ nodes: nodes as GNode[], edges }, c);
+      if (!check.ok) {
+        if (check.reason) get().showToast(check.reason);
+        return;
+      }
+      record();
+      // An input pad takes one connection: replace whatever was there.
+      const others = edges.filter((e) => !(e.target === c.target && e.targetHandle === c.targetHandle));
+      const next = addEdge({ ...c, id: `e-${c.source}.${c.sourceHandle}-${c.target}.${c.targetHandle}` }, others);
+      set(reconcile(nodes, next));
+    },
 
-  setSettings: (settings) => {
-    set({ settings, gpus: undefined, gpusState: undefined });
-    saveSettings(settings);
-    void get().loadCaps();
-  },
+    addNode: (data, position, opts) => {
+      record();
+      const id = newId(data.kind);
+      const nodes: AppNode[] = [...get().nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), { id, type: `ff-${data.kind}`, position, data, selected: true }];
+      let edges = get().edges;
+      if (data.kind === "encoder" && opts?.withParams !== false) {
+        // every encoder starts with its own settings node, up-left of it
+        const pid = newId("encparams");
+        nodes.push({ id: pid, type: "ff-encparams", position: { x: position.x - 250, y: position.y - 60 }, data: newEncoderParamsData(data.media) });
+        edges = [...edges, { id: `e-${pid}.${PARAMS_PAD}-${id}.${PARAMS_PAD}`, source: pid, sourceHandle: PARAMS_PAD, target: id, targetHandle: PARAMS_PAD }];
+      }
+      set({ nodes, edges, selectedId: id });
+      return id;
+    },
 
-  setZoomStep: (zoomStep) => {
-    const settings = { ...get().settings, zoomStep };
-    set({ settings });
-    saveSettings(settings);
-  },
+    duplicate: (opts) => {
+      const { nodes, edges, selectedId } = get();
+      const ids = opts?.ids ?? (nodes.some((n) => n.selected) ? nodes.filter((n) => n.selected).map((n) => n.id) : selectedId ? [selectedId] : []);
+      if (!ids.length) return [];
+      record();
+      const r = duplicateNodes(nodes, edges, ids, { withInputs: opts?.withInputs, newId });
+      const copies = r.nodes.map((n) => ({ ...n, selected: true }));
+      const next = [...nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), ...copies];
+      set({ ...reconcile(next, [...edges, ...(r.edges as Edge[])]), selectedId: r.newIds[0] });
+      return r.newIds;
+    },
 
-  setGraph: (g, projectPath) => {
-    const nodes: AppNode[] = g.nodes.map((n) => ({ id: n.id, type: `ff-${n.data.kind}`, position: n.position, data: n.data }));
-    set({ ...reconcile(nodes, g.edges.map((e) => ({ ...e }))), selectedId: undefined, projectPath, fitNonce: get().fitNonce + 1 });
-  },
+    addPreviews: (only) => {
+      const { nodes, edges, selectedId } = get();
+      const ids = only ?? (nodes.some((n) => n.selected) ? nodes.filter((n) => n.selected).map((n) => n.id) : selectedId ? [selectedId] : []);
+      const r = previewsFor(nodes as GNode[], ids, newId);
+      if (!r.nodes.length) {
+        if (ids.length) get().showToast("No video frames output on the selected node.");
+        return [];
+      }
+      record();
+      const added: AppNode[] = r.nodes.map((n) => ({ ...n, type: "ff-preview", selected: true }) as AppNode);
+      const next = [...nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), ...added];
+      set({ ...reconcile(next, [...edges, ...(r.edges as Edge[])]), selectedId: added[0].id });
+      return added.map((n) => n.id);
+    },
 
-  insertGraph: (g) => {
-    const added: AppNode[] = g.nodes.map((n) => ({ id: n.id, type: `ff-${n.data.kind}`, position: n.position, data: n.data, selected: true }));
-    const next = [...get().nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), ...added];
-    set({ ...reconcile(next, [...get().edges, ...g.edges.map((e) => ({ ...e }))]), selectedId: undefined, fitNonce: get().fitNonce + 1 });
-  },
+    addHdr10Plus: (encoderId) => {
+      const { nodes, edges } = get();
+      const r = insertHdr10Plus(nodes as GNode[], edges, encoderId, newId);
+      if (!r.id) return undefined;
+      record();
+      const next = r.nodes.map((n) => (n.id === r.id ? { ...n, type: "ff-hdr10plus", selected: true } : (n as AppNode).selected ? { ...n, selected: false } : n)) as AppNode[];
+      set({ ...reconcile(next, r.edges as Edge[]), selectedId: r.id });
+      return r.id;
+    },
 
-  addJob: (job) => set({ jobs: [...get().jobs, { ...job, z: topZ(get().jobs, get().batches) + 1 }], logJobId: job.id, logNonce: get().logNonce + 1 }),
-  updateJob: (id, fn) => set({ jobs: get().jobs.map((j) => (j.id === id ? { ...j, ...fn(j) } : j)) }),
-  removeJob: (id) => {
-    const { jobs, logJobId } = get();
-    if (jobs.find((j) => j.id === id)?.running) return;
-    set({ jobs: jobs.filter((j) => j.id !== id), logJobId: logJobId === id ? undefined : logJobId });
-  },
-  focusJob: (id) => {
-    const jobs = get().jobs;
-    const j = jobs.find((x) => x.id === id);
-    if (!j || (!j.minimized && j.z === topZ(jobs, get().batches))) return;
-    set({ jobs: jobs.map((x) => (x.id === id ? { ...x, minimized: false, z: topZ(jobs, get().batches) + 1 } : x)) });
-  },
-  setLogJob: (logJobId) => set({ logJobId, logNonce: get().logNonce + 1 }),
+    addSelectors: (inputId) => {
+      const { nodes, edges } = get();
+      const r = insertSelectors(nodes as GNode[], edges, inputId, newId);
+      if (!r.ids.length) return;
+      record();
+      const next = r.nodes.map((n) => (r.ids.includes(n.id) ? { ...n, type: "ff-selector", selected: false } : n)) as AppNode[];
+      set(reconcile(next, r.edges as Edge[]));
+    },
 
-  addBatch: (b) => set({ batches: [...get().batches, { ...b, z: topZ(get().jobs, get().batches) + 1 }] }),
-  updateBatch: (id, fn) => set({ batches: get().batches.map((b) => (b.id === id ? { ...b, ...fn(b) } : b)) }),
-  updateBatchItem: (id, index, patch) =>
-    set({ batches: get().batches.map((b) => (b.id === id ? { ...b, items: b.items.map((it, i) => (i === index ? { ...it, ...patch } : it)) } : b)) }),
-  removeBatch: (id) => {
-    const { batches, jobs } = get();
-    if (batches.find((b) => b.id === id)?.running) return;
-    // its finished jobs go with it
-    set({ batches: batches.filter((b) => b.id !== id), jobs: jobs.filter((j) => j.batchId !== id || j.running) });
-  },
-  focusBatch: (id) => {
-    const b = get().batches.find((x) => x.id === id);
-    if (!b) return;
-    const top = topZ(get().jobs, get().batches);
-    if (!b.minimized && b.z === top) return;
-    set({ batches: get().batches.map((x) => (x.id === id ? { ...x, minimized: false, z: top + 1 } : x)) });
-  },
+    removeNodes: (ids) => {
+      record();
+      const nodes = get().nodes.filter((n) => !ids.includes(n.id));
+      const edges = get().edges.filter((e) => !ids.includes(e.source) && !ids.includes(e.target));
+      set({ ...reconcile(nodes, edges), selectedId: ids.includes(get().selectedId ?? "") ? undefined : get().selectedId });
+    },
 
-  showToast: (toast) => {
-    set({ toast });
-    if (toast) setTimeout(() => get().toast === toast && set({ toast: undefined }), 3500);
-  },
-}));
+    updateData: (id, patch, opts) => {
+      if (opts?.history !== false) record(true);
+      const nodes = get().nodes.map((n) => {
+        if (n.id !== id) return n;
+        const data = typeof patch === "function" ? patch(n.data) : ({ ...n.data, ...patch } as NodeData);
+        return { ...n, data };
+      });
+      set(reconcile(nodes, get().edges));
+    },
+
+    select: (id) => set({ selectedId: id, nodes: get().nodes.map((n) => ({ ...n, selected: n.id === id })) }),
+
+    applyFix: (fix) => get().updateData(fix.nodeId, fix.patch as Partial<NodeData>),
+
+    probeInput: async (id) => {
+      const node = get().nodes.find((n) => n.id === id);
+      if (!node || node.data.kind !== "input") return;
+      const path = node.data.path.trim();
+      if (!path) {
+        get().updateData(id, { probe: undefined, probeError: undefined, probing: false } as Partial<InputNodeData>, { history: false });
+        return;
+      }
+      get().updateData(id, { probing: true, probeError: undefined } as Partial<InputNodeData>, { history: false });
+      try {
+        const probe = await ipc.probeFile(path, get().settings, inputDemuxArgs(node.data.options, path));
+        get().updateData(id, (d) => (d.kind === "input" && d.path.trim() === path ? { ...d, probe, probedPath: path, probing: false, probeError: undefined } : d), { history: false });
+      } catch (e) {
+        get().updateData(id, (d) => (d.kind === "input" && d.path.trim() === path ? { ...d, probe: undefined, probing: false, probeError: String(e) } : d), { history: false });
+      }
+    },
+
+    loadCaps: async () => {
+      const settings = get().settings;
+      await Promise.all([
+        ipc.getCapabilities(settings).then(
+          (caps) => set({ caps, capsError: undefined }),
+          (e) => set({ caps: undefined, capsError: String(e) }),
+        ),
+        ipc.ffprobeVersion(settings).then(
+          () => set({ ffprobeError: undefined }),
+          (e) => set({ ffprobeError: String(e) }),
+        ),
+      ]);
+    },
+
+    detectLetterbox: async (id) => {
+      const node = get().nodes.find((n) => n.id === id);
+      if (node?.data.kind !== "filter" || node.data.letterbox?.running) return;
+      const setState = (st: FilterNodeData["letterbox"], params?: Record<string, number>) =>
+        get().updateData(id, (d) => (d.kind === "filter" ? { ...d, letterbox: st, params: params ? { ...d.params, ...params } : d.params } : d), { history: false });
+      const src = letterboxSource({ nodes: get().nodes as GNode[], edges: get().edges }, id);
+      const path = src?.input.data.path.trim() ?? "";
+      const duration = Number(src?.stream?.duration ?? src?.input.data.probe?.format.duration);
+      const width = src?.stream?.width ?? 0;
+      const height = src?.stream?.height ?? 0;
+      if (!src || !path || !width || !height) {
+        setState({ error: "Connect a probed video stream from an Input first." });
+        return;
+      }
+      setState({ ...node.data.letterbox, running: true, error: undefined });
+      try {
+        const r = await ipc.detectLetterbox({ path, inputArgs: inputDemuxArgs(src.input.data.options, path), duration, width, height, options: letterboxOptions(node.data.params) }, get().settings);
+        setState({ path, height: r.height, usable: r.usable, sampled: r.sampled, warning: r.warning ?? undefined }, { top: r.top, bottom: r.bottom });
+      } catch (e) {
+        setState({ error: String(e) });
+      }
+    },
+
+    loadFilterHelp: async (id) => {
+      const node = get().nodes.find((n) => n.id === id);
+      const spec = node?.data.kind === "filter" ? node.data.generic : undefined;
+      if (!spec || spec.help || spec.error) return;
+      const name = spec.name;
+      const p = filterHelpFor(name, get().settings);
+      const apply = (patch: { help?: FilterHelp; error?: string }) =>
+        get().updateData(id, (d) => (d.kind === "filter" && d.generic?.name === name && !d.generic.help ? { ...d, generic: { ...d.generic, ...patch } } : d), { history: false });
+      try {
+        apply({ help: await p, error: undefined });
+      } catch (e) {
+        apply({ error: String(e) });
+      }
+    },
+
+    loadGpus: async (force) => {
+      const st = get().gpusState;
+      if (!force && (st === "loading" || st === "ok")) return;
+      set({ gpusState: "loading" });
+      if (!get().caps) await get().loadCaps();
+      const encoder = get().caps?.encoders.find((e) => /_nvenc$/.test(e.name))?.name;
+      if (!encoder) {
+        set({ gpus: undefined, gpusState: "error", gpusError: "This ffmpeg build has no NVIDIA (nvenc) encoder." });
+        return;
+      }
+      try {
+        set({ gpus: await ipc.listGpus(encoder, get().settings), gpusState: "ok", gpusError: undefined });
+      } catch (e) {
+        set({ gpus: undefined, gpusState: "error", gpusError: String(e) });
+      }
+    },
+
+    setSettings: (settings) => {
+      set({ settings, gpus: undefined, gpusState: undefined });
+      saveSettings(settings);
+      void get().loadCaps();
+    },
+
+    setZoomStep: (zoomStep) => {
+      const settings = { ...get().settings, zoomStep };
+      set({ settings });
+      saveSettings(settings);
+    },
+
+    setGraph: (g, projectPath, opts) => {
+      if (opts?.history !== false) record();
+      const s = get();
+      const nodes: AppNode[] = g.nodes.map((n) => ({ id: n.id, type: `ff-${n.data.kind}`, position: n.position, data: n.data }));
+      // remember the left document's path for undo
+      const history = { ...s.history, paths: { ...s.history.paths, [s.doc]: s.projectPath } };
+      set({ ...reconcile(nodes, g.edges.map((e) => ({ ...e }))), selectedId: undefined, projectPath, fitNonce: s.fitNonce + 1, doc: ++docCounter, history });
+    },
+
+    insertGraph: (g) => {
+      record();
+      const added: AppNode[] = g.nodes.map((n) => ({ id: n.id, type: `ff-${n.data.kind}`, position: n.position, data: n.data, selected: true }));
+      const next = [...get().nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), ...added];
+      set({ ...reconcile(next, [...get().edges, ...g.edges.map((e) => ({ ...e }))]), selectedId: undefined, fitNonce: get().fitNonce + 1 });
+    },
+
+    addJob: (job) => set({ jobs: [...get().jobs, { ...job, z: topZ(get().jobs, get().batches) + 1 }], logJobId: job.id, logNonce: get().logNonce + 1 }),
+    updateJob: (id, fn) => set({ jobs: get().jobs.map((j) => (j.id === id ? { ...j, ...fn(j) } : j)) }),
+    removeJob: (id) => {
+      const { jobs, logJobId } = get();
+      if (jobs.find((j) => j.id === id)?.running) return;
+      set({ jobs: jobs.filter((j) => j.id !== id), logJobId: logJobId === id ? undefined : logJobId });
+    },
+    focusJob: (id) => {
+      const jobs = get().jobs;
+      const j = jobs.find((x) => x.id === id);
+      if (!j || (!j.minimized && j.z === topZ(jobs, get().batches))) return;
+      set({ jobs: jobs.map((x) => (x.id === id ? { ...x, minimized: false, z: topZ(jobs, get().batches) + 1 } : x)) });
+    },
+    setLogJob: (logJobId) => set({ logJobId, logNonce: get().logNonce + 1 }),
+
+    addBatch: (b) => set({ batches: [...get().batches, { ...b, z: topZ(get().jobs, get().batches) + 1 }] }),
+    updateBatch: (id, fn) => set({ batches: get().batches.map((b) => (b.id === id ? { ...b, ...fn(b) } : b)) }),
+    updateBatchItem: (id, index, patch) =>
+      set({ batches: get().batches.map((b) => (b.id === id ? { ...b, items: b.items.map((it, i) => (i === index ? { ...it, ...patch } : it)) } : b)) }),
+    removeBatch: (id) => {
+      const { batches, jobs } = get();
+      if (batches.find((b) => b.id === id)?.running) return;
+      // its finished jobs go with it
+      set({ batches: batches.filter((b) => b.id !== id), jobs: jobs.filter((j) => j.batchId !== id || j.running) });
+    },
+    focusBatch: (id) => {
+      const b = get().batches.find((x) => x.id === id);
+      if (!b) return;
+      const top = topZ(get().jobs, get().batches);
+      if (!b.minimized && b.z === top) return;
+      set({ batches: get().batches.map((x) => (x.id === id ? { ...x, minimized: false, z: top + 1 } : x)) });
+    },
+
+    showToast: (toast) => {
+      set({ toast });
+      if (toast) setTimeout(() => get().toast === toast && set({ toast: undefined }), 3500);
+    },
+
+    undo: () => {
+      flushEdit();
+      const r = stepBack(get().history, snapshot());
+      if (r) restore(r.history, r.to);
+    },
+    redo: () => {
+      flushEdit();
+      const r = stepForward(get().history, snapshot());
+      if (r) restore(r.history, r.to);
+    },
+    recordStep: () => record(),
+    beginFieldEdit: () => {
+      flushEdit();
+      edit = {};
+    },
+    endFieldEdit: () => {
+      flushEdit();
+      edit = undefined;
+    },
+  };
+});
 
 // ---------------------------------------------------------------- project files
 
@@ -576,7 +680,7 @@ export function restoreAutosave(): boolean {
   })();
   if (!text) return false;
   try {
-    useGraph.getState().setGraph(parseProject(text));
+    useGraph.getState().setGraph(parseProject(text), undefined, { history: false });
     return true;
   } catch {
     return false;

@@ -36,6 +36,8 @@ export function Toolbar() {
   // hidden with × until the next check finds a different problem
   const [dismissed, setDismissed] = useState<string>();
   const projectPath = useGraph((s) => s.projectPath);
+  const canUndo = useGraph((s) => s.history.past.length > 0);
+  const canRedo = useGraph((s) => s.history.future.length > 0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -102,6 +104,9 @@ export function Toolbar() {
       <button onClick={() => (projectPath ? save(projectPath) : saveAs())}>Save</button>
       <button onClick={saveAs}>Save as…</button>
       <span className="project muted" title={projectPath}>{projectPath?.split(/[\\/]/).pop() ?? "unsaved"}</span>
+      <span className="spacer" />
+      <button onClick={() => useGraph.getState().undo()} disabled={!canUndo} title="Undo (Ctrl+Z)">Undo</button>
+      <button onClick={() => useGraph.getState().redo()} disabled={!canRedo} title="Redo (Ctrl+Shift+Z or Ctrl+Y)">Redo</button>
       <span className="spacer" />
       {(jobs.length > 0 || batches.length > 0) && (
         <div className="job-pills">

@@ -58,7 +58,8 @@ function InputNode({ id, data, selected }: NodeProps<AppNode>) {
   const isOpen = (g: InputPadGroupId) => !!d.ui?.[g] || reverseDrag;
   const rendered = [...main, ...groups.flatMap((g) => (isOpen(g.id) ? g.pads : []))];
   const toggle = (g: InputPadGroupId) =>
-    updateData(id, (nd) => (nd.kind === "input" ? { ...nd, ui: { ...nd.ui, [g]: !nd.ui?.[g] } } : nd));
+    // folding pad groups is a view change, not an undo step
+    updateData(id, (nd) => (nd.kind === "input" ? { ...nd, ui: { ...nd.ui, [g]: !nd.ui?.[g] } } : nd), { history: false });
   const outputContent = (
     <>
       {main.map((p) => (

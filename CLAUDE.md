@@ -124,6 +124,11 @@ ffmpegnodes: a Tauri 2 + React 19 + React Flow (@xyflow/react) node editor that 
   - `src/ipc/updater.ts` wraps check, download/install and relaunch. In the browser preview, `?mockupdate` in the URL offers a fake update.
   - State is in `useUpdates` (`src/ui/updates.ts`), per window. Only the main window checks at start, quietly; Settings has "Check for updates". The notice next to ⚙ and the Settings section are in `Toolbar.tsx`.
   - Installing asks first when jobs are running. On errors (e.g. Linux .deb/.rpm, which the updater can't replace) the UI links to the GitHub release page.
+- **Undo / redo** (`src/store/history.ts`, store `history`, `src/ui/undo.ts`): snapshots of `nodes` / `edges`, at most `HISTORY_LIMIT` (100) per window, not saved. Selection is not part of them: a restore keeps the current one (`restoreNodes` also clears `probing` and a running black-bar detection).
+  - Every store action that changes nodes or edges calls `record()` before it changes them. A new action must too. Store calls of one user action (in one microtask) make one step, so a delete's node and wire changes undo together. A node drag is one step, recorded when it starts; selection and dimension changes are none.
+  - `updateData` records by default. Results of background work (probe, sequence scan, black-bar detection, filter help) and view state (folded pad groups) pass `{ history: false }`. A button that starts such work and should be undoable calls `recordStep()` first.
+  - Text fields: `startUndo` tracks focus. While a text field (not checkbox / radio / select) has focus, `updateData` calls collect into one step that is recorded on blur (`beginFieldEdit` / `endFieldEdit`). Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y are left to the browser in text fields and are ignored while a modal is open.
+  - `setGraph` (New, Open, Wizard) is a step and starts a new `doc`; undo across it brings back that document's `projectPath` (`history.paths`) and re-fits the view. Restoring the autosave passes `{ history: false }`, and `initApp` clears the history after the starter graph.
 - **Canvas wheel zoom** is the app's own, not React Flow's (`zoomOnScroll` is off).
   - The math is in `src/ui/wheelZoom.ts` and the handler is in `Canvas.tsx`.
   - The step per notch is `settings.zoomStep`. Change it with `setZoomStep`, because `setSettings` also reloads ffmpeg capabilities.

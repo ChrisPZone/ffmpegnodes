@@ -13,13 +13,18 @@ import { PreviewDialogHost } from "./ui/PreviewDialog";
 import { Palette } from "./ui/palette";
 import { Toolbar } from "./ui/Toolbar";
 import { startUpdateCheck } from "./ui/updates";
+import { startUndo } from "./ui/undo";
+import { emptyHistory } from "./store/history";
 
 /** Runs once before the first render so React Flow's fitView sees the nodes. */
 export function initApp() {
   if (!restoreAutosave()) starterGraph();
+  // the starting graph is not an undo step
+  useGraph.setState({ history: emptyHistory() });
   void useGraph.getState().loadCaps();
   startAutosave();
   startPreviews();
+  startUndo();
   installCloseGuard();
   startUpdateCheck();
 }
