@@ -161,6 +161,16 @@ describe("import", () => {
     expect(b.params).toMatchObject({ rc: "abr", b: "3M" });
   });
 
+  it("shares one parameters node between encoders with the same settings", () => {
+    const r = build('ffmpeg -i in.mkv -filter_complex "[0:v]split[a][b];[a]scale=1280:-2[x];[b]scale=640:-2[y]" -map [x] -map [y] -c:v libx264 -crf 22 -map 0:a -c:a:0 aac -b:a 160k o.mkv -map [x] -c:v libx265 -c:a aac -b:a 160k -map 0:a o2.mkv');
+    expect(of(r.graph, "encoder")).toHaveLength(5);
+    const params = of(r.graph, "encparams") as GNode<EncoderParamsNodeData>[];
+    expect(params.map((p) => p.data.codec).sort()).toEqual(["aac", "libx264", "libx265"]);
+    const x264 = params.find((p) => p.data.codec === "libx264")!;
+    expect(r.graph.edges.filter((e) => e.source === x264.id)).toHaveLength(2);
+    expect(new Set(r.graph.edges.map((e) => e.id)).size).toBe(r.graph.edges.length);
+  });
+
   it("follows ffmpeg's own stream choice without -map", () => {
     const r = build("ffmpeg -i in.mkv -c:v libx265 -crf 26 -c:a copy out.mkv");
     expect(serialize(r.graph).args).toEqual(["-i", "in.mkv", "-map", "0:v", "-c:v:0", "libx265", "-crf:v:0", "26", "-map", "0:a", "-c:a:0", "copy", "-map", "0:s", "-c:s:0", "ass", "out.mkv"]);

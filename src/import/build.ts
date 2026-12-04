@@ -624,8 +624,32 @@ export function buildImportGraph(cmd: ParsedCommand, ctx: ImportContext, newId: 
     if (!mappedLabels.has(label)) note("warning", `The filtergraph output [${label}] is not mapped to an output.`);
   }
 
+  shareEncoderParams(nodes, edges);
   layout(nodes, edges, ctx.existing);
   return { graph: { nodes, edges }, notes, reused };
+}
+
+/** Encoders with the same settings get one parameters node, like the wizard builds them. */
+function shareEncoderParams(nodes: GNode[], edges: GEdge[]) {
+  const first = new Map<string, string>();
+  const gone = new Set<string>();
+  for (const n of nodes) {
+    if (n.data.kind !== "encparams") continue;
+    const { media, codec, params, extra } = n.data;
+    const key = JSON.stringify([media, codec, Object.entries(params).sort(([a], [b]) => a.localeCompare(b)), extra]);
+    const keep = first.get(key);
+    if (!keep) {
+      first.set(key, n.id);
+      continue;
+    }
+    gone.add(n.id);
+    for (const e of edges) {
+      if (e.source !== n.id) continue;
+      e.source = keep;
+      e.id = `e-${keep}.${e.sourceHandle}-${e.target}.${e.targetHandle}`;
+    }
+  }
+  for (let i = nodes.length - 1; i >= 0; i--) if (gone.has(nodes[i].id)) nodes.splice(i, 1);
 }
 
 // ---------------------------------------------------------------- encoder settings
