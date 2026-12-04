@@ -31,22 +31,25 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
 
 ♥️ Support this project: https://ko-fi.com/chrispzone ♥️
 
-| ![GUI Demo](media/GUI_main.png) |
+| ![GUI Main Screen](media/GUI_main.png) |
 |:---:|
 | *Main Screen & Node Tree* |
 
-| ![GUI Demo](media/GUI_preview-node.png) |
+| ![GUI Preview Nodes](media/GUI_preview-node.png) |
 |:---:|
 | *Preview Nodes* |
 
-| ![GUI Demo](media/GUI_preview-viewer.png) |
+| ![GUI Preview Viewer](media/GUI_preview-viewer.png) |
 |:---:|
 | *Preview Viewer<br> (Big Buck Bunny (c) copyright 2008, Blender Foundation / www.bigbuckbunny.org)* |
 
-| ![GUI Demo](media/GUI_parallel-jobs.png) |
+| ![GUI Parallel Jobs](media/GUI_parallel-jobs.png) |
 |:---:|
 | *Multiple Parallel Jobs* |
 
+| ![GUI Paste Command](media/GUI_paste-command.png) |
+|:---:|
+| *Reverse Engineer ffmpeg commands to node graphs* |
 
 
 ## Concepts
