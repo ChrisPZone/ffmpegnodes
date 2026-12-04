@@ -59,6 +59,8 @@ describe.skipIf(!ENABLED)("import with the real ffmpeg", () => {
     ["thumbnails every 5 s as a video", (out) => `ffmpeg -i "${sample}" -vf "fps=1/5,scale=160:-2,settb=AVTB,setpts=N/TB,fps=25" -an -c:v libx264 -pix_fmt yuv420p "${out}.mp4"`],
     ["split, generic filter and hstack", (out) => `ffmpeg -i "${sample}" -filter_complex "[0:v]split[a][b];[a]hflip[x];[b]vignette=PI/5[y];[x][y]hstack" -c:v libx264 -preset ultrafast -c:a aac "${out}.mkv"`],
     ["x265, opus and stream specifiers", (out) => `ffmpeg -i "${sample}" -map 0:v -map 0:a -c:v libx265 -crf 30 -preset ultrafast -x265-params log-level=error -c:a libopus -b:a 96k -ar 48000 "${out}.mkv"`],
+    // "Copy for AI" names filters after their nodes; ffmpeg must take those names, ".2" and "~" included
+    ["filters named after nodes", (out) => `ffmpeg -i "${sample}" -filter_complex "[0:v]split[a][b];[a]hflip@filter-1,vflip@filter-1.2[x];[b]vignette@filter-2~1=PI/5[y];[x][y]hstack@filter-3" -c:v libx264 -preset ultrafast -an "${out}.mkv"`],
     ["trimmed audio only", (out) => `ffmpeg -ss 2 -t 3 -i "${sample}" -af "volume=0.5,atempo=1.25" -vn "${out}.m4a"`],
   ];
 

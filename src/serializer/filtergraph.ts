@@ -76,6 +76,41 @@ export function filterText(def: FilterDef, params: Record<string, ParamValue>): 
   return def.build(values, (ffName, only) => filterArgs(def, params, ffName, only));
 }
 
+/**
+ * Names each filter of a node's chain text after the node: "hflip,vflip" → "hflip@id,vflip@id.2".
+ * The text is at the graph escaping level: `\` escapes the next character and '…' quotes, so only
+ * a bare "," starts the next filter. ffmpeg reads the instance name up to "=", ",", ";" or "[".
+ */
+export function tagInstances(text: string, id: string): string {
+  const tag = id.replace(/[^A-Za-z0-9_.~-]/g, "_");
+  let out = "";
+  let k = 0;
+  let inName = true;
+  let quoted = false;
+  const close = () => {
+    k++;
+    out += `@${k === 1 ? tag : `${tag}.${k}`}`;
+    inName = false;
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inName && "=,;[".includes(c)) close();
+    if (c === "\\" && !quoted) {
+      out += c + (text[++i] ?? "");
+      continue;
+    }
+    if (c === "'") quoted = !quoted;
+    else if (c === "," && !quoted) {
+      out += c;
+      inName = true;
+      continue;
+    }
+    out += c;
+  }
+  if (inName) close();
+  return out;
+}
+
 export class FilterGraphBuilder {
   private stmts: Stmt[] = [];
   private nextLabel = 0;
@@ -92,6 +127,8 @@ export class FilterGraphBuilder {
     private diagnostics: Diagnostic[],
     /** Filter text to put between a frames source and a consumer (GPU upload/download), if any. */
     private transfer: (consumerId: string, src: FrameSource) => string | undefined = () => undefined,
+    /** Name every filter after its node (`tagInstances`), for the AI copy. */
+    private instanceIds = false,
   ) {}
 
   /** Pass a stream through `text` first (e.g. hwupload_cuda); returns the new stream. */
@@ -201,7 +238,8 @@ export class FilterGraphBuilder {
         this.pools.set(key(node.id, pad.id), [...outs]);
       }
     }
-    this.stmts.push({ inputs, text: filterText(def, node.data.params), outputs: outLabels }, ...after);
+    const text = filterText(def, node.data.params);
+    this.stmts.push({ inputs, text: this.instanceIds ? tagInstances(text, node.id) : text, outputs: outLabels }, ...after);
     this.emitted.add(node.id);
     return true;
   }

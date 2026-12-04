@@ -118,6 +118,7 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
   - Set the real files in the dialog when the command uses placeholders like `input.mp4`.
   - Filters become their curated node when it writes the same filter text, otherwise a generic node. `split`, `hwupload` and `hwdownload` are left out, because ffmpegnodes adds them where they are needed.
   - Without `-map`, ffmpeg's own stream choice and default codecs are used.
+- **Copy for AI** (Command tab): copies the command, the streams of every input file and short instructions for an AI chat such as Claude or ChatGPT. Add what you want at the end, paste it into the chat, and paste the answer back with *Paste command…*. A whole answer can be pasted: the command is taken from its code block.
   - The dialog lists everything it leaves out or changes, e.g. muxer options that have no place on a node.
 - **Editing:**
   - **Quick-add:** press Tab or double-click the canvas, or drop a wire on empty space to add a node that is already connected.
@@ -197,6 +198,7 @@ cd src-tauri && cargo test
 | `src/nodes/ui/`, `src/inspector/`, `src/ui/` | React Flow nodes, Inspector panel, canvas, palette, quick-add, dock, toolbar |
 | `src/wizard/` | recode wizard: dialog and graph builder with column layout |
 | `src/import/` | pasted command → graph: shell tokenizer, filtergraph parser, option parser, graph builder |
+| `src/ai/` | the text *Copy for AI* puts on the clipboard |
 | `src/batch/` | batch runs: per-file preparation (probe, bars, sequence, EXR layer), GPU lanes, the queue |
 | `src/store/` | zustand store, duplicate, project files, autosave |
 | `src/ipc/` | typed Tauri bridge and the browser mock |

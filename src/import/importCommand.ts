@@ -14,9 +14,26 @@ export interface ImportIpc {
   filterHelp: (name: string) => Promise<FilterHelp>;
 }
 
+/**
+ * The command inside a pasted AI answer: the first ``` code block with an ffmpeg line, from that
+ * line on. Text without code blocks is returned as it is; a leading "$ " or "PS> " prompt is dropped.
+ */
+export function extractCommand(text: string): string {
+  const blocks = [...text.matchAll(/```[^\n]*\n([\s\S]*?)```/g)].map((m) => m[1]);
+  for (const b of blocks) {
+    const lines = b.split("\n");
+    const at = lines.findIndex(isCommandStart);
+    if (at >= 0) return stripPrompt(lines.slice(at).join("\n"));
+  }
+  return stripPrompt(text);
+}
+
+const isCommandStart = (line: string) => /^\s*(?:\$\s+|PS[^>]*>\s*)?&?\s*["']?(?:\S*[\\/])?ffmpeg(?:\.exe)?["']?(?:\s|$)/i.test(line);
+const stripPrompt = (t: string) => t.replace(/^\s*(?:\$|PS[^>\n]*>)\s+/, "");
+
 /** Reads a pasted command; throws with a short message when it isn't one ffmpeg command. */
 export function readCommand(text: string): ParsedCommand {
-  return parseArgs(tokenize(text));
+  return parseArgs(tokenize(extractCommand(text)));
 }
 
 /** Input options as the demuxer arguments a probe needs (image sequences, EXR layer). */

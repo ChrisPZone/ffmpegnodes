@@ -92,7 +92,15 @@ export function encoderArgs(d: ResolvedEncoderData, spec: string, opts: { gpuFra
   return out;
 }
 
-export function serialize(input: Graph): SerializeResult {
+export interface SerializeOptions {
+  /**
+   * For the AI copy: name every filter after its node (`scale@filter-1a`, see `tagInstances`) and
+   * write HDR10+ Outputs to their real path. Not for running.
+   */
+  instanceIds?: boolean;
+}
+
+export function serialize(input: Graph, opts: SerializeOptions = {}): SerializeResult {
   // disabled Outputs (and what only feeds them) are not part of the command
   const graph = activeGraph(resolveEncoders(input));
   const diagnostics: Diagnostic[] = [];
@@ -222,6 +230,7 @@ export function serialize(input: Graph): SerializeResult {
     },
     diagnostics,
     transfer,
+    opts.instanceIds,
   );
   const sinks = jobs.flatMap((j) => (j.source.kind === "encode" && j.source.frames ? [j.source.frames] : []));
   fg.plan(sinks);
@@ -238,7 +247,8 @@ export function serialize(input: Graph): SerializeResult {
     if (!m.data.path.trim()) {
       diagnostics.push({ severity: "error", nodeId: m.id, message: "Output has no file name." });
     }
-    const tempPath = mine.some((j) => j.hdr10plus) && m.data.path.trim() ? hdr10plusTempPath(m.data.path.trim()) : undefined;
+    const tempPath =
+      !opts.instanceIds && mine.some((j) => j.hdr10plus) && m.data.path.trim() ? hdr10plusTempPath(m.data.path.trim()) : undefined;
     const mapped: StreamJob[] = [];
     for (const j of mine) {
       const spec = `${MEDIA_LETTER[j.media]}:${j.outIndex}`;

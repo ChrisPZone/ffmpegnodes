@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as ipc from "../ipc/ffmpeg";
 import { filterHelpFor, newId, useGraph } from "../store/graph";
 import { importCommand, readCommand, type ParsedCommand } from "../import/importCommand";
-import type { ImportResult } from "../import/build";
+import { hasInstanceNames, type ImportResult } from "../import/build";
 
 const PLACEHOLDER = 'ffmpeg -i input.mp4 -vf "fps=1/5,scale=320:-2" -c:v libx264 thumbs.mp4';
 
@@ -66,6 +66,8 @@ export function ImportCommandDialog({ onClose }: { onClose: () => void }) {
     onClose();
   };
 
+  // an answer to "Copy for AI": its filters carry the old nodes' names, but there is no merge yet
+  const fromAi = useMemo(() => !!read.cmd && hasInstanceNames(read.cmd), [read]);
   const notes = result ? [...result.notes].sort((a, b) => rank(a.level) - rank(b.level)) : read.cmd?.notes ?? [];
   const nodes = result?.graph.nodes.length ?? 0;
 
@@ -109,6 +111,7 @@ export function ImportCommandDialog({ onClose }: { onClose: () => void }) {
           </div>
         )}
         {checking && <p className="muted small">Reading files…</p>}
+        {fromAi && result && <p className="small">Added as new nodes next to the old ones. Delete the old ones when you're happy.</p>}
         {notes.length > 0 && (
           <ul className="import-notes small">
             {notes.map((n, i) => (

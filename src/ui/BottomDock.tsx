@@ -1,8 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { aiPrompt } from "../ai/prompt";
+import { serialize } from "../serializer";
 import { defaultFlavor, formatCommand, type ShellFlavor } from "../serializer/shellQuote";
 import { useGraph } from "../store/graph";
 import { useDerived } from "./derived";
+import { copyText } from "./CopyButton";
 import { splitPath } from "./jobInfo";
+
+/** Copies the command with node-named filters, the input streams and instructions for an AI chat. */
+async function copyForAi(flavor: ShellFlavor) {
+  const st = useGraph.getState();
+  const graph = { nodes: st.nodes, edges: st.edges };
+  const ser = serialize(graph, { instanceIds: true });
+  const text = aiPrompt({ args: ser.args, inputOrder: ser.inputOrder, graph, flavor, caps: st.caps, gpus: st.gpus });
+  st.showToast((await copyText(text)) ? "Copied for AI. Paste its answer back with Paste command…" : "Could not copy to the clipboard.");
+}
 
 type Tab = "command" | "problems" | "log";
 
@@ -66,6 +78,17 @@ export function BottomDock() {
               }}
             >
               {copied ? "Copied" : "Copy"}
+            </button>
+            <button
+              disabled={!ser.args.length || errors > 0}
+              onClick={() => copyForAi(flavor)}
+              title={
+                errors > 0
+                  ? "Fix the problems first"
+                  : "Copy the command, the input streams and instructions for an AI chat. Paste its answer back with Paste command…"
+              }
+            >
+              Copy for AI
             </button>
           </>
         )}

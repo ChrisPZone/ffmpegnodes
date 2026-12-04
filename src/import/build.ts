@@ -254,7 +254,7 @@ export function buildImportGraph(cmd: ParsedCommand, ctx: ImportContext, newId: 
     const mediaGuess = (f: FgFilter): FrameMedia => (f.name.startsWith("a") && !["alphaextract", "alphamerge", "amplify", "atadenoise", "avgblur"].includes(f.name) ? "audio" : "video");
     fs.forEach((f, i) => {
       if (kind[i] !== "node") return;
-      if (f.instance) note("info", `The instance name ${f.name}@${f.instance} is left out.`);
+      if (f.instance) note("info", "Filter names after @ are left out.");
       let data: FilterNodeData | undefined = curatedFilter(f);
       if (!data) {
         const g = genericFilter(f, {
@@ -791,16 +791,29 @@ function layout(nodes: GNode[], edges: GEdge[], existing?: Graph) {
 }
 
 /** Parses one filtergraph text into filters only (for the dialog's preview of what will be added). */
-export function filterNames(text: string): string[] {
+function parsedFilters(text: string): FgFilter[] {
   try {
-    return parseFiltergraph(text).filters.map((f) => f.name);
+    return parseFiltergraph(text).filters;
   } catch {
     return [];
   }
 }
 
+export function filterNames(text: string): string[] {
+  return parsedFilters(text).map((f) => f.name);
+}
+
+const commandFiltergraphs = (cmd: ParsedCommand) => [
+  ...cmd.filterComplex,
+  ...cmd.outputs.flatMap((o) => o.opts.filter((x) => x.name === "filter" && x.value).map((x) => x.value!)),
+];
+
 /** Filter names of every filtergraph in a command, for fetching their help first. */
 export function commandFilterNames(cmd: ParsedCommand): string[] {
-  const texts = [...cmd.filterComplex, ...cmd.outputs.flatMap((o) => o.opts.filter((x) => x.name === "filter" && x.value).map((x) => x.value!))];
-  return [...new Set(texts.flatMap(filterNames))];
+  return [...new Set(commandFiltergraphs(cmd).flatMap(filterNames))];
+}
+
+/** Whether filters carry "@" names, as in a command from "Copy for AI". */
+export function hasInstanceNames(cmd: ParsedCommand): boolean {
+  return commandFiltergraphs(cmd).some((t) => parsedFilters(t).some((f) => f.instance));
 }
