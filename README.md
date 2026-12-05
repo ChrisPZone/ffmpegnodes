@@ -33,7 +33,11 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
 
 | ![GUI Main Screen](media/GUI_main.png) |
 |:---:|
-| *Main Screen & Node Tree* |
+| *Main Screen & Node Graph* |
+
+| ![GUI Selector Nodes](media/GUI_selector-node.png) |
+|:---:|
+| *Selector Nodes - Example: Pick the best English and German audio stream for 5.1* |
 
 | ![GUI Preview Nodes](media/GUI_preview-node.png) |
 |:---:|
@@ -41,15 +45,15 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
 
 | ![GUI Preview Viewer](media/GUI_preview-viewer.png) |
 |:---:|
-| *Preview Viewer<br> (Big Buck Bunny (c) copyright 2008, Blender Foundation / www.bigbuckbunny.org)* |
+| *Preview Viewer with zoom for pixel peeping<br> (Big Buck Bunny (c) copyright 2008, Blender Foundation / www.bigbuckbunny.org)* |
 
-| ![GUI Parallel Jobs](media/GUI_parallel-jobs.png) |
+| ![GUI Batch Processing](media/GUI_batch.png) |
 |:---:|
-| *Multiple Parallel Jobs* |
+| *Batch processing with parallel jobs on available GPU lanes* |
 
 | ![GUI Paste Command](media/GUI_paste-command.png) |
 |:---:|
-| *Reverse Engineer ffmpeg commands to node graphs* |
+| *Reverse Engineer any ffmpeg commands to node graphs* |
 
 
 ## Concepts
