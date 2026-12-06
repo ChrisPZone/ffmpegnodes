@@ -22,6 +22,7 @@ ffmpegnodes: a Tauri 2 + React 19 + React Flow (@xyflow/react) node editor that 
   - `.github/dependabot.yml` opens weekly update pull requests for npm, Cargo and GitHub Actions.
   - Contributor docs: `CONTRIBUTING.md`, `SECURITY.md`, the issue forms in `.github/ISSUE_TEMPLATE/` and `.github/pull_request_template.md`. Keep `CONTRIBUTING.md` in line with the commands and conventions here.
   - In-app updates: `tauri-action` signs the update packages with the `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets and uploads `latest.json` to the draft. The app reads `releases/latest/download/latest.json`, which only resolves once the draft is published. The public key is `plugins.updater.pubkey` in `tauri.conf.json`; a new key pair breaks updates for every installed version. A local `pnpm tauri build` needs the private key, or `--config '{"bundle":{"createUpdaterArtifacts":false}}'`.
+  - Linux menu entry: the .deb, .rpm and AppImage (which reuses the .deb's) get their `.desktop` file from `src-tauri/linux/ffmpegnodes.desktop` (`bundle.linux.*.desktopTemplate`), a copy of Tauri's default template with fixed `Categories=AudioVideo;Video;AudioVideoEditing;`. `bundle.category` (`Video`) is for macOS.
   - `release.yml` fails when the bundled ffmpeg docs are from an older FFmpeg major/minor release than the newest one (`scripts/check-filter-docs.mjs`).
 
 ## Architecture rules
