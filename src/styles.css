@@ -88,9 +88,32 @@ code { background: var(--panel-2); padding: 0 3px; border-radius: 3px; }
 .center { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .canvas { flex: 1; min-height: 0; position: relative; }
 
+/* ---------------------------------------------------------------- panel splitters */
+/* take no space; the hit area overlaps the panel border */
+.splitter {
+  position: relative; flex: 0 0 0; z-index: 20;
+  &::before { content: ""; position: absolute; transition: background 0.12s; }
+  &:hover::before, &:focus-visible::before, &:active::before { background: var(--accent); }
+  &:focus-visible { outline: none; }
+}
+.splitter-v {
+  cursor: col-resize;
+  &::before { top: 0; bottom: 0; left: -3px; width: 5px; }
+}
+.splitter-h {
+  cursor: row-resize;
+  &::before { left: 0; right: 0; top: -3px; height: 5px; }
+}
+body.resizing-v, body.resizing-h {
+  user-select: none;
+  & *:not(.splitter) { pointer-events: none; }
+}
+body.resizing-v { cursor: col-resize; }
+body.resizing-h { cursor: row-resize; }
+
 /* ---------------------------------------------------------------- palette */
 .palette {
-  width: 220px; background: var(--panel); border-right: 1px solid var(--border); overflow-y: auto; padding: 8px;
+  width: var(--palette-w, 220px); max-width: 40vw; flex-shrink: 0; background: var(--panel); border-right: 1px solid var(--border); overflow-y: auto; padding: 8px;
   & h4 { margin: 10px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); }
   & section h4 { margin-top: 12px; }
 }
@@ -276,9 +299,11 @@ code { background: var(--panel-2); padding: 0 3px; border-radius: 3px; }
 
 /* ---------------------------------------------------------------- inspector */
 .inspector {
-  width: 320px; background: var(--panel); border-left: 1px solid var(--border); overflow-y: auto; padding: 10px;
+  width: var(--inspector-w, 320px); max-width: 45vw; flex-shrink: 0; background: var(--panel); border-left: 1px solid var(--border); overflow-y: auto; padding: 10px;
   & h3 { margin: 2px 0 10px; font-size: 14px; }
   & .empty p { line-height: 1.5; }
+  /* labels get wider with the panel */
+  & .field { grid-template-columns: minmax(110px, 35%) 1fr; }
 }
 .section {
   border-top: 1px solid var(--border); padding: 6px 0;
@@ -339,7 +364,7 @@ code { background: var(--panel-2); padding: 0 3px; border-radius: 3px; }
 }
 
 /* ---------------------------------------------------------------- dock */
-.dock { height: 210px; display: flex; flex-direction: column; background: var(--panel); border-top: 1px solid var(--border); }
+.dock { height: var(--dock-h, 210px); max-height: calc(100vh - 200px); flex-shrink: 0; display: flex; flex-direction: column; background: var(--panel); border-top: 1px solid var(--border); }
 .tabs {
   display: flex; align-items: center; gap: 2px; padding: 4px 8px; border-bottom: 1px solid var(--border);
   & > button { background: transparent; border-color: transparent; }

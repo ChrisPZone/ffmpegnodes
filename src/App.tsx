@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
 import { Inspector } from "./inspector/Inspector";
 import { newEncoderData, newEncoderParamsData, newInputData, newMuxerData, PARAMS_PAD } from "./nodes/defs";
@@ -11,6 +12,8 @@ import { installCloseGuard } from "./ui/run";
 import { startPreviews } from "./ui/previews";
 import { PreviewDialogHost } from "./ui/PreviewDialog";
 import { Palette } from "./ui/palette";
+import { usePanelSizes } from "./ui/panelSizes";
+import { Splitter } from "./ui/Splitter";
 import { Toolbar } from "./ui/Toolbar";
 import { startUpdateCheck } from "./ui/updates";
 import { startUndo } from "./ui/undo";
@@ -51,17 +54,26 @@ function starterGraph() {
 
 export function App() {
   const toast = useGraph((s) => s.toast);
+  const sizes = usePanelSizes((s) => s.sizes);
+  const panelVars = {
+    "--palette-w": `${sizes.palette}px`,
+    "--inspector-w": `${sizes.inspector}px`,
+    "--dock-h": `${sizes.dock}px`,
+  } as CSSProperties;
   return (
     <ReactFlowProvider>
       <DerivedProvider>
-        <div className="app">
+        <div className="app" style={panelVars}>
           <Toolbar />
           <div className="main">
             <Palette />
+            <Splitter panel="palette" />
             <div className="center">
               <Canvas />
+              <Splitter panel="dock" />
               <BottomDock />
             </div>
+            <Splitter panel="inspector" />
             <Inspector />
           </div>
           <JobPanels />
