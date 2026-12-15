@@ -2,6 +2,7 @@
 // io string ("VV->V", "N->A", "|->V") until `ffmpeg -h filter=<name>` has been read; options
 // come from that help text. The parsed help is stored in the node so projects stay self-contained.
 import type { FilterHelp, FilterNodeData, GenericFilterSpec, HelpOption, HelpPads, PadDef, PadMedia, ParamValues } from "../../model/types";
+import { cudaSurfaceFormat, cudaUploadFormat, uploadFormat, type HwApi } from "../../model/format";
 
 export type { FilterHelp, GenericFilterSpec, HelpOption, HelpPads, PadMedia };
 import { FILTERS, FILTERS_BY_ID, type FilterDef, type FilterParamDef } from "./filters";
@@ -130,12 +131,40 @@ const isSink = (io: string) => io.endsWith("->|");
 
 /** Curated nodes cover these; the generic versions are left out of the palette. setpts and pan stay (expressions). */
 const CURATED = new Set([...FILTERS.map((f) => f.ffName), "vflip", "setdar", "lowpass", "vstack"].filter((n) => n !== "setpts" && n !== "pan"));
-/** Hardware filters need devices and hw frames the generic node cannot set up. */
-const HW_RE = /(_cuda|_npp|_vaapi|_qsv|_opencl|_vulkan|_videotoolbox|_amf|_d3d11|_d3d12)$|^hw(upload|download|map)$/;
+/**
+ * Hardware filters need devices and hw frames the generic node cannot set up. CUDA and Vulkan
+ * filters are handled (see `filterHwApi`); the uploads themselves are added by the serializer.
+ */
+const HW_RE = /(_vaapi|_qsv|_opencl|_videotoolbox|_amf|_d3d11|_d3d12)$|^hw(upload|download|map)(_cuda)?$/;
 
-/** Filters offered as generic nodes. */
+/** The GPU memory a filter runs on, from its name: `*_cuda` / `*_npp` CUDA, `*_vulkan` Vulkan. */
+export function filterHwApi(name: string): HwApi | undefined {
+  if (/^hw(upload|download|map)/.test(name)) return undefined;
+  if (/_(cuda|npp)$/.test(name)) return "cuda";
+  if (/_vulkan$/.test(name)) return "vulkan";
+  return undefined;
+}
+
+export const vulkanFilter = (name: string) => filterHwApi(name) === "vulkan";
+
+/** Filters offered as generic nodes. GPU sources (color_vulkan) are left out: they need a device of their own. */
 export function offerGeneric(f: { name: string; io: string }): boolean {
+  if (filterHwApi(f.name) && f.io.startsWith("|")) return false;
   return !isSink(f.io) && !CURATED.has(f.name) && !HW_RE.test(f.name);
+}
+
+/** GPU filters whose output format differs from their input's (chromakey adds alpha). */
+const GPU_OUTPUT_FORMAT: Record<string, string> = { chromakey_cuda: "yuva420p" };
+
+/**
+ * Format to upload system-memory frames as, in front of a GPU filter. Generic CUDA filters get
+ * what NVDEC would hand out (nv12, p010le …): some crash on yuv420p (bilateral_cuda), and so a
+ * CPU-decoded file runs like a cuda-decoded one.
+ */
+export function filterUploadFormat(def: FilterDef, pix_fmt?: string): string | undefined {
+  if (!def.gpu) return pix_fmt;
+  if (def.gpu === "cuda" && def.id === GENERIC_ID) return cudaUploadFormat(cudaSurfaceFormat(pix_fmt));
+  return uploadFormat(def.gpu, pix_fmt);
 }
 
 /** Media a generic filter mostly produces (palette colour / grouping). */
@@ -256,18 +285,27 @@ export function genericDef(spec: GenericFilterSpec): FilterDef {
     { name: RAW_PARAM, label: "Extra options", type: "string", default: "", ui: true, placeholder: "key=value:key2=value2", description: "Appended to the filter's options as written (filtergraph syntax, no extra escaping)." },
   ];
   const medias = new Set([...inputs({}), ...outputs({})].map((x) => x.type.media));
+  const gpu = filterHwApi(spec.name);
   const def: FilterDef = {
     id: GENERIC_ID,
     ffName: spec.name,
     label: spec.name,
     media: medias.size > 1 ? "av" : medias.has("audio") ? "audio" : "video",
-    category: "Utility",
+    category: gpu === "cuda" ? "CUDA" : gpu === "vulkan" ? "Vulkan" : "Utility",
     description: help?.description || spec.description,
     params,
     inputs,
     outputs,
-    // formats are unknown: keep only the media of each output
-    transform: (_ins, p) => outputs(p).map((o) => (o.type.media === "audio" ? { media: "audio" } : { media: "video" })),
+    gpu,
+    // formats are unknown: keep only the media of each output. A GPU filter keeps the pixel
+    // format of its first input (GPU frames keep their software format), for the download after it.
+    transform: (ins, p) =>
+      outputs(p).map((o) => {
+        if (o.type.media === "audio") return { media: "audio" };
+        const first = ins[0];
+        const pix_fmt = GPU_OUTPUT_FORMAT[spec.name] ?? (first?.media === "video" ? first.pix_fmt : undefined);
+        return gpu ? { media: "video", pix_fmt, hw: gpu } : { media: "video" };
+      }),
     build: (p, args) => {
       const text = args(spec.name);
       const raw = String(p[RAW_PARAM] ?? "").trim();

@@ -1,7 +1,7 @@
 // Graph-level checks beyond "does it serialize": availability, codec/container fit,
 // profile vs pixel format, implicit conversions.
 import { TEN_BIT_PIX_FMTS } from "../model/format";
-import { encoderOnGpuFrames, gpuResidency, isGpuEncoder, transferInto } from "../model/hw";
+import { apiLabel, encoderOnGpuFrames, framesOnGpu, gpuResidency, inputHwApi, isGpuEncoder, needsVulkanFrames, transferInto, type HwApi } from "../model/hw";
 import type { Capabilities, Diagnostic, FilterNodeData, GNode, GpuInfo, Graph, Hdr10PlusNodeData, InputNodeData, MuxerNodeData, ResolvedEncoderData } from "../model/types";
 import { resolveEncoders } from "../model/encoders";
 import { inactiveNodes } from "../model/active";
@@ -29,6 +29,8 @@ function downstream(g: Graph, id: string): Set<string> {
 
 const norm = (p: string) => p.trim().replace(/\\/g, "/").toLowerCase();
 
+const uploadFilter = (api: HwApi) => (api === "cuda" ? "hwupload_cuda" : "hwupload");
+
 export function validate(graph: Graph, ser: SerializeResult, neg: Negotiation, caps?: Capabilities, gpus?: GpuInfo[]): Diagnostic[] {
   const g = resolveEncoders(graph);
   const out: Diagnostic[] = [...ser.diagnostics, ...selectorDiagnostics(graph), ...forEachDiagnostics(graph)];
@@ -48,7 +50,7 @@ export function validate(graph: Graph, ser: SerializeResult, neg: Negotiation, c
           severity: "info",
           nodeId: n.id,
           message: `Decoded frames are copied to system memory because ${r.blocker.label} (${r.blocker.reason}) uses them.${
-            r.blocker.reason === "CPU filter" ? " Use GPU filters such as Scale (CUDA) to keep them on the GPU." : ""
+            r.blocker.reason === "CPU filter" ? ` Use GPU filters such as Scale (${apiLabel(r.api)}) to keep them on the GPU.` : ""
           }`,
         });
       }
@@ -86,14 +88,23 @@ export function validate(graph: Graph, ser: SerializeResult, neg: Negotiation, c
       // frames that change between system and GPU memory in front of this filter
       for (const e of g.edges.filter((x) => x.target === n.id)) {
         const t = transferInto(g, residency, n, { nodeId: e.source, padId: e.sourceHandle ?? "" });
-        if (t === "download") {
+        if (t?.download && t.upload) {
+          out.push({
+            severity: "info",
+            nodeId: n.id,
+            edgeId: e.id,
+            message: `Frames are copied from ${apiLabel(t.download)} to ${apiLabel(t.upload)} memory here, through system memory (hwdownload, then ${uploadFilter(t.upload)}).`,
+          });
+        } else if (t?.download) {
           out.push({ severity: "info", nodeId: n.id, edgeId: e.id, message: `${nodeTitle(d)} runs on the CPU: frames are copied from the GPU to system memory here (hwdownload).` });
-        } else if (t === "upload") {
+        } else if (t?.upload) {
+          const api = t.upload;
+          const up = uploadFilter(api);
           const src = nodes.get(e.source);
           const inp = src?.data.kind === "input" ? (src as GNode<InputNodeData>) : undefined;
           const fix =
-            inp && inp.data.options.hwaccel !== "cuda"
-              ? { label: "Decode with cuda", nodeId: inp.id, patch: { options: { ...inp.data.options, hwaccel: "cuda", gpuFrames: "auto" } } }
+            inp && inputHwApi(inp.data) !== api
+              ? { label: `Decode with ${api}`, nodeId: inp.id, patch: { options: { ...inp.data.options, hwaccel: api, hwaccel_device: "", gpuFrames: "auto" } } }
               : inp && inp.data.options.gpuFrames === "off"
                 ? { label: "Keep frames on GPU", nodeId: inp.id, patch: { options: { ...inp.data.options, gpuFrames: "auto" } } }
                 : undefined;
@@ -103,14 +114,27 @@ export function validate(graph: Graph, ser: SerializeResult, neg: Negotiation, c
             nodeId: n.id,
             edgeId: e.id,
             message:
-              inp && inp.data.options.hwaccel === "cuda" && blocker
-                ? `Frames are uploaded to the GPU here (hwupload_cuda): ${blocker.label} (${blocker.reason}) makes the Input decode into system memory.`
+              inp && inputHwApi(inp.data) === api && blocker
+                ? `Frames are uploaded to the GPU here (${up}): ${blocker.label} (${blocker.reason}) makes the Input decode into system memory.`
                 : inp
-                  ? `Frames are uploaded to the GPU here (hwupload_cuda). Decoding with cuda would keep them on the GPU from the start.`
-                  : `Frames are uploaded to the GPU here (hwupload_cuda), after ${src ? nodeTitle(src.data) : "a CPU node"}.`,
+                  ? `Frames are uploaded to the GPU here (${up}). Decoding with ${api} would keep them on the GPU from the start.`
+                  : `Frames are uploaded to the GPU here (${up}), after ${src ? nodeTitle(src.data) : "a CPU node"}.`,
             fix,
           });
         }
+      }
+    }
+    if (d.kind === "encoder" && needsVulkanFrames((d as ResolvedEncoderData).codec)) {
+      const ed = d as ResolvedEncoderData;
+      const e = g.edges.find((x) => x.target === n.id && x.targetHandle === "in");
+      const pix = ed.params.pix_fmt && ed.params.pix_fmt !== "auto" ? String(ed.params.pix_fmt) : "";
+      if (pix && e && framesOnGpu(g, residency, e.source, e.sourceHandle ?? "") === "vulkan") {
+        out.push({
+          severity: "warning",
+          nodeId: n.id,
+          message: `Pixel format ${pix} is not applied: ${ed.codec} gets frames that are already in Vulkan memory.`,
+          fix: ed.paramsId ? { label: "Use auto", nodeId: ed.paramsId, patch: { params: { ...ed.params, pix_fmt: "auto" } } } : undefined,
+        });
       }
     }
     if (d.kind === "encoder" && !(d as ResolvedEncoderData).missingParams && isGpuEncoder((d as ResolvedEncoderData).codec)) {
@@ -349,8 +373,18 @@ function checkEncoder(
     const profile = String(d.params.profile ?? "auto");
     const explicit = d.params.pix_fmt && d.params.pix_fmt !== "auto" ? String(d.params.pix_fmt) : undefined;
     const effective = explicit ?? (fmt?.media === "video" ? fmt.pix_fmt : undefined);
+    // Vulkan encoders take a pixel format at the upload (p010le), nvenc on GPU frames can't
+    const vulkan = needsVulkanFrames(d.codec);
+    if (d.codec === "h264_vulkan" && effective && TEN_BIT_PIX_FMTS.test(effective)) {
+      out.push({
+        severity: "error",
+        nodeId: n.id,
+        message: `H.264 (Vulkan) encodes 8-bit only, but gets ${effective}.`,
+        fix: { label: "Use nv12", nodeId: target, patch: { params: { ...d.params, pix_fmt: "nv12" } } },
+      });
+    }
     if (/10/.test(profile) && effective && !TEN_BIT_PIX_FMTS.test(effective) && d.params.highbitdepth !== true) {
-      const onGpu = !explicit && fmt?.media === "video" && !!fmt.hw;
+      const onGpu = !explicit && fmt?.media === "video" && !!fmt.hw && !vulkan;
       out.push({
         severity: "error",
         nodeId: n.id,
@@ -362,7 +396,7 @@ function checkEncoder(
           ? "highbitdepth" in d.params
             ? { label: "10-bit from 8-bit input", nodeId: target, patch: { params: { ...d.params, highbitdepth: true } } }
             : undefined
-          : { label: "Use yuv420p10le", nodeId: target, patch: { params: { ...d.params, pix_fmt: "yuv420p10le" } } },
+          : { label: `Use ${vulkan ? "p010le" : "yuv420p10le"}`, nodeId: target, patch: { params: { ...d.params, pix_fmt: vulkan ? "p010le" : "yuv420p10le" } } },
       });
     }
   }

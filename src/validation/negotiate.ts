@@ -1,11 +1,11 @@
 // Propagate stream formats along frames edges so the UI can show what each edge carries and
 // where ffmpeg would silently insert a conversion.
-import { cudaSurfaceFormat, cudaUploadFormat, describeFormat, formatFromStream, type StreamFormat } from "../model/format";
+import { describeFormat, formatFromStream, surfaceFormat, type StreamFormat } from "../model/format";
 import { gpuResidency } from "../model/hw";
 import type { GEdge, GNode, Graph, ResolvedEncoderData } from "../model/types";
 import { resolveEncoders } from "../model/encoders";
 import { getPads, parseInputPad } from "../nodes/defs";
-import { filterDefOf } from "../nodes/defs/generic";
+import { filterDefOf, filterUploadFormat } from "../nodes/defs/generic";
 
 export interface EdgeInfo {
   label: string;
@@ -63,11 +63,11 @@ export function negotiate(graph: Graph): Negotiation {
         const s = p && n.data.probe?.streams.find((x) => x.index === p.streamIndex);
         if (s && p?.domain === "frames") {
           result = formatFromStream(s);
-          // cuda decoding hands out NVDEC surface formats (nv12, p010le …), also when ffmpeg
+          // cuda / vulkan decoding hands out surface formats (nv12, p010le …), also when ffmpeg
           // copies the frames to system memory because they can't stay on the GPU
           const res = residency.get(n.id);
           if (result.media === "video" && res) {
-            result = { ...result, pix_fmt: cudaSurfaceFormat(result.pix_fmt), ...(res.resident ? { hw: "cuda" as const } : {}) };
+            result = { ...result, pix_fmt: surfaceFormat(res.api, result.pix_fmt), ...(res.resident ? { hw: res.api } : {}) };
           }
         }
       } else if (n.data.kind === "filter") {
@@ -77,8 +77,8 @@ export function negotiate(graph: Graph): Negotiation {
             const e = inEdge(n.id, pad.id);
             const f = e ? padFormat(e.source, e.sourceHandle ?? "", depth + 1) : undefined;
             if (f?.media !== "video") return f;
-            // the serializer uploads CPU frames in front of a CUDA filter and downloads GPU frames in front of a CPU one
-            if (def.gpu && !f.hw) return { ...f, pix_fmt: cudaUploadFormat(f.pix_fmt), hw: "cuda" as const };
+            // the serializer uploads other frames in front of a GPU filter and downloads GPU frames in front of a CPU one
+            if (def.gpu && f.hw !== def.gpu) return { ...f, pix_fmt: filterUploadFormat(def, f.pix_fmt), hw: def.gpu };
             if (!def.gpu && f.hw) return { ...f, hw: undefined };
             return f;
           });

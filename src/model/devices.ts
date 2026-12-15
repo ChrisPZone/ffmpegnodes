@@ -5,12 +5,14 @@ import { parseInputPad } from "../nodes/defs";
 import { filterDefOf } from "../nodes/defs/generic";
 import type { SerializeResult, StreamJob } from "../serializer";
 import { resolveEncoders } from "./encoders";
-import { encoderOnGpuFrames, gpuResidency, isGpuEncoder, uploadDevice, upstreamInput } from "./hw";
+import { encoderHwApi, encoderOnGpuFrames, gpuResidency, inputHwApi, isGpuEncoder, uploadDevice, upstreamInput, vulkanUploadDevice } from "./hw";
 import type { GNode, GpuInfo, Graph, InputNodeData, ResolvedEncoderData } from "./types";
 
 export type Device =
   /** NVIDIA GPU; index "" = not set (driver picks). */
   | { kind: "gpu"; index: string }
+  /** A GPU used through Vulkan; index in Vulkan's order (not CUDA's). */
+  | { kind: "vulkan"; index: string }
   | { kind: "cpu" }
   /** Other hardware API (d3d11va, qsv, amf, vaapi ...). */
   | { kind: "hw"; api: string }
@@ -27,15 +29,15 @@ export interface JobDevices {
 const CPU: Device = { kind: "cpu" };
 /** A CUDA device that is not set is device 0 (ffmpeg's CUDA default; only nvenc's -gpu can mean "any"). */
 const cudaIndex = (dev: string | undefined) => dev?.trim() || "0";
-const OTHER_HW_ENCODER = /_(qsv|amf|vaapi|videotoolbox|mf|v4l2m2m|vulkan|d3d12va)$/;
+const OTHER_HW_ENCODER = /_(qsv|amf|vaapi|videotoolbox|mf|v4l2m2m|d3d12va)$/;
 
-export const deviceKey = (d: Device) => (d.kind === "gpu" ? `gpu:${d.index}` : d.kind === "hw" ? `hw:${d.api}` : d.kind);
+export const deviceKey = (d: Device) => (d.kind === "gpu" || d.kind === "vulkan" ? `${d.kind}:${d.index}` : d.kind === "hw" ? `hw:${d.api}` : d.kind);
 
 function unique(list: Device[]): Device[] {
   const seen = new Map<string, Device>();
   for (const d of list) if (!seen.has(deviceKey(d))) seen.set(deviceKey(d), d);
   // GPUs first, then other hardware, CPU last
-  const rank = (d: Device) => ({ gpu: 0, hw: 1, cpu: 2, copy: 3 })[d.kind];
+  const rank = (d: Device) => ({ gpu: 0, vulkan: 1, hw: 2, cpu: 3, copy: 4 })[d.kind];
   return [...seen.values()].sort((a, b) => rank(a) - rank(b) || deviceKey(a).localeCompare(deviceKey(b)));
 }
 
@@ -43,6 +45,12 @@ export function jobDevices(graph: Graph, ser: SerializeResult): JobDevices {
   const g = resolveEncoders(graph);
   const nodes = new Map(g.nodes.map((n) => [n.id, n]));
   const res = gpuResidency(g);
+  /** Vulkan work runs on the Vulkan-decoded Input's GPU, else on the upload device (unset = 0). */
+  const vulkanAt = (nodeId: string): Device => {
+    const inp = upstreamInput(g, nodeId);
+    const dev = inp && inputHwApi(inp.data) === "vulkan" ? inp.data.options.hwaccel_device.trim() : vulkanUploadDevice(g);
+    return { kind: "vulkan", index: dev || "0" };
+  };
 
   // ---- decoding: per input that is decoded (has a frames wire), video vs other streams
   const decode: Device[] = [];
@@ -65,7 +73,8 @@ export function jobDevices(graph: Graph, ser: SerializeResult): JobDevices {
   const filters: Device[] = [];
   for (const n of g.nodes) {
     if (n.data.kind !== "filter" || !g.edges.some((e) => e.source === n.id)) continue;
-    filters.push(filterDefOf(n.data)?.gpu ? { kind: "gpu", index: cudaIndex(uploadDevice(g, n.id)) } : CPU);
+    const api = filterDefOf(n.data)?.gpu;
+    filters.push(api === "cuda" ? { kind: "gpu", index: cudaIndex(uploadDevice(g, n.id)) } : api === "vulkan" ? vulkanAt(n.id) : CPU);
   }
 
   // ---- encoders, per mapped output stream
@@ -79,6 +88,7 @@ export function jobDevices(graph: Graph, ser: SerializeResult): JobDevices {
       if (encoderOnGpuFrames(g, res, enc.id)) return { kind: "gpu", index: cudaIndex(upstreamInput(g, enc.id)?.data.options.hwaccel_device) };
       return { kind: "gpu", index: String((enc.data as ResolvedEncoderData).params?.gpu ?? "").trim() };
     }
+    if (encoderHwApi(codec) === "vulkan") return vulkanAt(enc.id);
     const hw = OTHER_HW_ENCODER.exec(codec);
     return hw ? { kind: "hw", api: hw[1] } : CPU;
   };
@@ -95,6 +105,7 @@ export function jobDevices(graph: Graph, ser: SerializeResult): JobDevices {
 function inputDecoder(d: InputNodeData): Device {
   const api = d.options.hwaccel.trim();
   if (api === "cuda") return { kind: "gpu", index: cudaIndex(d.options.hwaccel_device) };
+  if (inputHwApi(d) === "vulkan") return { kind: "vulkan", index: d.options.hwaccel_device.trim() || "0" };
   if (api && api !== "none") return { kind: "hw", api };
   return CPU;
 }
@@ -103,13 +114,18 @@ function inputDecoder(d: InputNodeData): Device {
 export const shortGpuName = (name: string) => name.replace(/^NVIDIA\s+(GeForce\s+)?/i, "").trim();
 
 /**
- * Short label: "GPU 0 · RTX 4090", "GPU (auto)", "HW (d3d11va)", "CPU", "copy".
- * A GPU without an index is shown as the only GPU when exactly one is known.
+ * Short label: "GPU 0 · RTX 4090", "GPU (auto)", "Vulkan 1 · RTX 4070 Ti", "HW (d3d11va)", "CPU", "copy".
+ * A GPU without an index is shown as the only GPU when exactly one is known. Vulkan names come
+ * from `opts.vulkanGpus` (Vulkan order).
  */
-export function deviceLabel(d: Device, gpus?: GpuInfo[], opts: { names?: boolean } = {}): string {
+export function deviceLabel(d: Device, gpus?: GpuInfo[], opts: { names?: boolean; vulkanGpus?: GpuInfo[] } = {}): string {
   if (d.kind === "cpu") return "CPU";
   if (d.kind === "copy") return "copy";
   if (d.kind === "hw") return `HW (${d.api})`;
+  if (d.kind === "vulkan") {
+    const name = opts.names !== false ? opts.vulkanGpus?.find((x) => String(x.index) === d.index)?.name : undefined;
+    return name ? `Vulkan ${d.index} · ${shortGpuName(name)}` : `Vulkan ${d.index}`;
+  }
   let index = d.index;
   if (!index && gpus?.length === 1) index = String(gpus[0].index);
   if (!index) return "GPU (auto)";
@@ -127,5 +143,7 @@ export const deviceSummary = (d: JobDevices, gpus?: GpuInfo[]) =>
   deviceStages(d)
     .map(([stage, list]) => `${stage} ${list.map((x) => deviceLabel(x, gpus, { names: false })).join(" + ")}`)
     .join(" · ");
+
+export const usesVulkan = (d: JobDevices) => [...d.decode, ...d.filters, ...d.encode].some((x) => x.kind === "vulkan");
 
 export const usesNvidiaGpu = (d: JobDevices) => [...d.decode, ...d.filters, ...d.encode].some((x) => x.kind === "gpu");

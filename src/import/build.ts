@@ -167,9 +167,12 @@ export function buildImportGraph(cmd: ParsedCommand, ctx: ImportContext, newId: 
     let to: string | undefined;
     for (const o of inp.opts) {
       const field = INPUT_OPTS[o.name];
-      if (field && !o.spec && o.value !== undefined) (data.options[field] as string) = o.value;
+      // -hwaccel_device vk names a device of -init_hw_device
+      const named = o.name === "hwaccel_device" && o.value !== undefined ? cmd.hwDevices[o.value] : undefined;
+      if (named) data.options.hwaccel_device = named.device;
+      else if (field && !o.spec && o.value !== undefined) (data.options[field] as string) = o.value;
       else if (o.name === "to" && !o.spec) to = o.value;
-      else if (o.name === "hwaccel_output_format" && o.value === "cuda") continue; // derived from the graph
+      else if (o.name === "hwaccel_output_format" && (o.value === "cuda" || o.value === "vulkan")) continue; // derived from the graph
       else note("warning", `Input option ${o.flag}${o.value !== undefined ? ` ${o.value}` : ""} is not imported.`);
     }
     if (to !== undefined) {
@@ -233,11 +236,13 @@ export function buildImportGraph(cmd: ParsedCommand, ctx: ImportContext, newId: 
   const addFiltergraph = (fg: Filtergraph, open: (media: FrameMedia) => Src | undefined) => {
     const fs = fg.filters;
     const chainedTo = new Set(fs.flatMap((f) => (f.chainedFrom !== undefined ? [f.chainedFrom] : [])));
-    const kind = fs.map((f) => {
+    const kind = fs.map((f, i) => {
       if (SINKS.has(f.name)) return "sink" as const;
       if (PASSTHROUGH.has(f.name)) return "pass" as const;
       // ffmpegnodes adds the format conversion after a GPU download itself
       if (f.name === "format" && f.chainedFrom !== undefined && fs[f.chainedFrom].name === "hwdownload" && !f.inLabels.length) return "pass" as const;
+      // … and the one in front of an upload
+      if (f.name === "format" && !f.outLabels.length && fs.some((x) => x.chainedFrom === i && /^hwupload/.test(x.name))) return "pass" as const;
       return "node" as const;
     });
     for (let i = 0; i < fs.length; i++) {

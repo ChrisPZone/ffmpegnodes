@@ -51,6 +51,7 @@ function JobPanel({ job: j }: { job: JobState }) {
   const removeJob = useGraph((s) => s.removeJob);
   const setLogJob = useGraph((s) => s.setLogJob);
   const gpus = useGraph((s) => s.gpus);
+  const vulkanGpus = useGraph((s) => s.vulkanGpus);
   const [pos, setPos] = useState(() => initialPos(j.seq));
   const [tab, setTab] = useState<"job" | "commands">("job");
   // the Commands tab takes the Job tab's height, so the popup doesn't jump
@@ -150,7 +151,7 @@ function JobPanel({ job: j }: { job: JobState }) {
                 <span className="job-label">{stage}</span>
                 {list.map((d, i) => (
                   <span key={i} className={`device-chip ${d.kind}`}>
-                    {deviceLabel(d, gpus)}
+                    {deviceLabel(d, gpus, { vulkanGpus })}
                   </span>
                 ))}
               </div>

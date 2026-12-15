@@ -1,6 +1,6 @@
 // Hand-written definitions for the common filters. The long tail will come from a generic
 // filter node generated from `ffmpeg -filters` / `ffmpeg -h filter=<name>`.
-import type { AudioFormat, StreamFormat, VideoFormat } from "../../model/format";
+import type { AudioFormat, HwApi, StreamFormat, VideoFormat } from "../../model/format";
 import type { PadDef, ParamDef, ParamValues } from "../../model/types";
 import { escapeFilterGraph, escapeOptionValue } from "../../serializer/escape";
 
@@ -33,7 +33,8 @@ export type FilterCategory =
   | "Cleanup"
   | "Compose"
   | "Utility"
-  | "GPU"
+  | "CUDA"
+  | "Vulkan"
   | "Levels"
   | "EQ"
   | "Channels";
@@ -52,8 +53,8 @@ export interface FilterDef {
   params: FilterParamDef[];
   inputs: (p: ParamValues) => PadDef[];
   outputs: (p: ParamValues) => PadDef[];
-  /** Runs on the GPU: needs GPU-resident input frames and keeps them there. */
-  gpu?: "cuda";
+  /** Runs on the GPU: needs input frames in this API's memory and keeps them there. */
+  gpu?: HwApi;
   /** Output formats from input formats; undefined entries mean "unknown". */
   transform?: (ins: (StreamFormat | undefined)[], p: ParamValues) => (StreamFormat | undefined)[];
   /**
@@ -82,6 +83,14 @@ const esc = (v: string) => escapeFilterGraph(escapeOptionValue(v));
 
 const asVideo = (f?: StreamFormat): VideoFormat => (f?.media === "video" ? f : { media: "video" });
 const asAudio = (f?: StreamFormat): AudioFormat => (f?.media === "audio" ? f : { media: "audio" });
+
+/** "30", "60000/1001" → frames per second, rounded to 3 decimals. */
+function rate(v: unknown): number | undefined {
+  const s = String(v);
+  const [n, d] = s.split("/").map(Number);
+  const fps = d ? n / d : num(s);
+  return fps && Number.isFinite(fps) ? Math.round(fps * 1000) / 1000 : undefined;
+}
 
 /** scale's -1/-n semantics: keep aspect ratio, rounded to a multiple of n. */
 function scaleDim(target: number | undefined, other: number | undefined, inSelf?: number, inOther?: number) {
@@ -315,12 +324,7 @@ export const FILTERS: FilterDef[] = [
     params: [{ name: "fps", label: "FPS", type: "string", default: "30", positional: true, face: true }],
     inputs: () => [vIn()],
     outputs: () => [vOut()],
-    transform: ([i], p) => {
-      const s = String(p.fps);
-      const [n, d] = s.split("/").map(Number);
-      const fps = d ? n / d : num(s);
-      return [{ ...asVideo(i), fps: fps && Number.isFinite(fps) ? Math.round(fps * 1000) / 1000 : undefined }];
-    },
+    transform: ([i], p) => [{ ...asVideo(i), fps: rate(p.fps) }],
   },
   {
     id: "trim",
@@ -702,7 +706,7 @@ export const FILTERS: FilterDef[] = [
     ffName: "scale_cuda",
     label: "Scale (CUDA)",
     media: "video",
-    category: "GPU",
+    category: "CUDA",
     keywords: ["resize", "nvidia", "gpu", "cuda", "p010"],
     gpu: "cuda",
     description:
@@ -747,7 +751,7 @@ export const FILTERS: FilterDef[] = [
     ffName: "bwdif_cuda",
     label: "Deinterlace (CUDA)",
     media: "video",
-    category: "GPU",
+    category: "CUDA",
     keywords: ["bwdif", "yadif", "interlaced", "combing", "fields", "nvidia", "gpu", "cuda"],
     gpu: "cuda",
     description: "Deinterlace (bwdif) on an NVIDIA GPU. One frame per frame, or one per field (double frame rate).",
@@ -776,7 +780,7 @@ export const FILTERS: FilterDef[] = [
     ffName: "transpose_cuda",
     label: "Rotate / Flip (CUDA)",
     media: "video",
-    category: "GPU",
+    category: "CUDA",
     keywords: ["transpose", "rotate", "portrait", "orientation", "flip", "mirror", "180", "nvidia", "gpu", "cuda"],
     gpu: "cuda",
     description: "Rotate by 90° or 180°, or mirror, on an NVIDIA GPU. 90° turns swap width and height.",
@@ -812,7 +816,7 @@ export const FILTERS: FilterDef[] = [
     ffName: "pad_cuda",
     label: "Pad (CUDA)",
     media: "video",
-    category: "GPU",
+    category: "CUDA",
     keywords: ["letterbox", "pillarbox", "border", "black bars", "canvas", "pad", "nvidia", "gpu", "cuda"],
     gpu: "cuda",
     description: "Place the video on a larger canvas (centered by default) on an NVIDIA GPU, e.g. 4:3 inside 1920×1080.",
@@ -829,6 +833,66 @@ export const FILTERS: FilterDef[] = [
       const f = asVideo(i);
       return [{ ...f, width: p.w === "iw" ? f.width : num(p.w), height: p.h === "ih" ? f.height : num(p.h), hw: "cuda" }];
     },
+  },
+  {
+    id: "scale_vulkan",
+    ffName: "scale_vulkan",
+    label: "Scale (Vulkan)",
+    media: "video",
+    category: "Vulkan",
+    keywords: ["resize", "gpu", "vulkan", "amd", "intel", "nvidia"],
+    gpu: "vulkan",
+    description: "Resize on the GPU with Vulkan. Frames stay in GPU memory for other Vulkan filters and Vulkan encoders.",
+    params: [
+      { name: "w", label: "Width", type: "string", default: "1920", always: true, face: true, description: "-2 keeps the aspect ratio (even)." },
+      { name: "h", label: "Height", type: "string", default: "-2", always: true, face: true, description: "-2 keeps the aspect ratio (even)." },
+      { name: "scaler", label: "Algorithm", type: "enum", default: "bilinear", options: opts(["bilinear", "bilinear (default)"], ["nearest", "nearest (pixel art)"]), doc: false },
+    ],
+    inputs: () => [vIn()],
+    outputs: () => [vOut()],
+    transform: ([i], p) => {
+      const f = asVideo(i);
+      const w = num(p.w);
+      const h = num(p.h);
+      return [{ ...f, width: scaleDim(w, h, f.width, f.height), height: scaleDim(h, w, f.height, f.width), hw: "vulkan" }];
+    },
+  },
+  {
+    id: "fruc_vulkan",
+    ffName: "fruc_vulkan",
+    label: "Frame interpolation (Vulkan)",
+    media: "video",
+    category: "Vulkan",
+    keywords: ["fruc", "interpolate", "motion", "optical flow", "frame rate", "framerate", "fps", "60fps", "smooth", "nvidia", "gpu", "vulkan"],
+    gpu: "vulkan",
+    description: "Raise the frame rate with new in-between frames from optical flow, on the GPU. Needs a GPU with Vulkan optical flow (NVIDIA RTX).",
+    params: [
+      { name: "fps", label: "FPS", type: "string", default: "60", placeholder: "60", face: true, description: "Output frame rate, e.g. 60 or 60000/1001." },
+      { name: "perf", label: "Quality", type: "enum", default: "slow", options: opts(["slow", "slow (best)"], "medium", ["fast", "fast (lowest)"]) },
+      { name: "grid", label: "Grid", type: "enum", default: "auto", options: opts(["auto", "auto (finest)"], ["1", "1×1"], ["2", "2×2"], ["4", "4×4"], ["8", "8×8"]) },
+    ],
+    inputs: () => [vIn()],
+    outputs: () => [vOut()],
+    // empty is ffmpeg's default, 60
+    transform: ([i], p) => [{ ...asVideo(i), fps: rate(String(p.fps ?? "").trim() || "60"), hw: "vulkan" }],
+  },
+  {
+    id: "nlmeans_vulkan",
+    ffName: "nlmeans_vulkan",
+    label: "Denoise NLM (Vulkan)",
+    media: "video",
+    category: "Vulkan",
+    keywords: ["denoise", "noise", "grain", "nlmeans", "non-local means", "cleanup", "gpu", "vulkan"],
+    gpu: "vulkan",
+    description: "Non-local means denoiser on the GPU: strong cleanup at a fraction of the CPU nlmeans time.",
+    params: [
+      { name: "s", label: "Strength", type: "float", default: 1, min: 0, max: 100, step: 0.5, face: true },
+      { name: "p", label: "Patch size", type: "int", default: 7, min: 0, max: 99 },
+      { name: "r", label: "Search window", type: "int", default: 15, min: 0, max: 99 },
+    ],
+    inputs: () => [vIn()],
+    outputs: () => [vOut()],
+    transform: ([i]) => [{ ...asVideo(i), hw: "vulkan" }],
   },
   // ------------------------------------------------------------ audio: levels
   {

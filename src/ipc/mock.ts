@@ -17,6 +17,11 @@ const CAPS: Capabilities = {
   filters: [
     ...FILTERS.map((f) => ({ name: f.ffName, io: f.media === "audio" ? "A->A" : "V->V", description: f.description })),
     ...MOCK_FILTERS.filter((m) => !FILTERS.some((f) => f.ffName === m.name)),
+    // a few GPU filters without curated nodes, to show them as generic nodes
+    { name: "yadif_cuda", io: "V->V", description: "Deinterlace CUDA frames" },
+    { name: "overlay_cuda", io: "VV->V", description: "Overlay one video on top of another using CUDA" },
+    { name: "hflip_vulkan", io: "V->V", description: "Horizontally flip the input video in Vulkan" },
+    { name: "hwupload_cuda", io: "V->V", description: "Upload a system memory frame to a CUDA device." },
   ],
 };
 
@@ -120,6 +125,13 @@ export const mockBackend = {
     return [
       { index: 0, name: "NVIDIA GeForce RTX 4090 (mock)" },
       { index: 1, name: "NVIDIA RTX A2000 (mock)" },
+    ];
+  },
+  /** Vulkan numbers the same GPUs in another order than CUDA. */
+  async vulkanGpus() {
+    return [
+      { index: 0, name: "NVIDIA RTX A2000 (mock)" },
+      { index: 1, name: "NVIDIA GeForce RTX 4090 (mock)" },
     ];
   },
   /** A test card instead of an ffmpeg frame: size from a scale= in the filtergraph, -ss and the filters printed on it. */

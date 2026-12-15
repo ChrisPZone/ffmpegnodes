@@ -1,6 +1,9 @@
 // Stream formats as they flow along "frames" edges (used for negotiation display and checks).
 import type { StreamInfo } from "./types";
 
+/** GPU memory that frames can live in: CUDA (NVIDIA) or Vulkan. */
+export type HwApi = "cuda" | "vulkan";
+
 export interface VideoFormat {
   media: "video";
   width?: number;
@@ -8,8 +11,8 @@ export interface VideoFormat {
   /** Software pixel format (for GPU frames: the surface's sw_format). */
   pix_fmt?: string;
   fps?: number;
-  /** Frames live in GPU memory. */
-  hw?: "cuda";
+  /** Frames live in GPU memory (CUDA or Vulkan). */
+  hw?: HwApi;
 }
 
 export interface AudioFormat {
@@ -77,7 +80,6 @@ export function describeFormat(f?: StreamFormat): string {
   return f.codec ?? "";
 }
 
-/** Surface format NVDEC hands out for a given software pixel format. */
 /** Formats CUDA frames can hold (hwupload_cuda accepts these as they are). */
 const CUDA_SW_FORMATS = new Set(["nv12", "yuv420p", "yuv444p", "p010le", "p016le", "yuv444p16le", "bgr0", "rgb0", "0rgb", "0bgr", "bgra", "rgba"]);
 
@@ -89,6 +91,46 @@ export function cudaUploadFormat(pix_fmt?: string): string | undefined {
   return deep ? "p010le" : "nv12";
 }
 
+/**
+ * Formats hwupload puts into Vulkan frames as they are (checked with FFmpeg 9.1 on NVIDIA).
+ * Packed 24-bit RGB, packed 4:2:2, the yuvj formats, pal8 and nv21 are refused or crash.
+ */
+const VULKAN_SW_FORMATS = new Set([
+  "nv12", "yuv420p", "yuv420p10le", "yuv420p12le", "p010le", "p012le", "p016le", "yuv422p", "yuv422p10le", "nv16",
+  "yuv444p", "yuv444p10le", "yuv444p16le", "rgba", "bgra", "rgb0", "bgr0", "gray", "gray10le", "gbrp", "gbrp10le", "gbrap",
+  "yuva420p", "rgba64le",
+]);
+
+/** Pixel format to upload a system-memory frame into Vulkan frames as: unchanged when Vulkan can hold it, else the closest one. */
+export function vulkanUploadFormat(pix_fmt?: string): string | undefined {
+  if (!pix_fmt || VULKAN_SW_FORMATS.has(pix_fmt)) return pix_fmt;
+  const plain = pix_fmt.replace(/^yuvj/, "yuv");
+  if (VULKAN_SW_FORMATS.has(plain)) return plain;
+  if (/^(rgb|bgr)48/.test(pix_fmt)) return "rgba64le";
+  if (/^bgr/.test(pix_fmt)) return "bgra";
+  if (/^(rgb|argb|abgr|0rgb|0bgr|x2rgb|x2bgr)/.test(pix_fmt)) return "rgba";
+  if (/^(yuyv|uyvy|yvyu)422/.test(pix_fmt)) return "yuv422p";
+  const deep = /p1[0-6](le|be)$|^p01[026]/.test(pix_fmt);
+  if (/^(yuv|gbr)444/.test(pix_fmt)) return deep ? "yuv444p16le" : "yuv444p";
+  return deep ? "p010le" : "nv12";
+}
+
+/** Pixel format to upload as for frames going into `api` memory. */
+export const uploadFormat = (api: HwApi, pix_fmt?: string) => (api === "cuda" ? cudaUploadFormat(pix_fmt) : vulkanUploadFormat(pix_fmt));
+
+/** Format Vulkan video decoding hands out for a given software pixel format (4:2:0 becomes semi-planar). */
+export function vulkanSurfaceFormat(pix_fmt?: string): string | undefined {
+  if (!pix_fmt) return undefined;
+  if (/^yuv420p$|^yuvj420p$|^nv12$/.test(pix_fmt)) return "nv12";
+  if (/^yuv420p10(le|be)$|^p010/.test(pix_fmt)) return "p010le";
+  if (/^yuv420p12(le|be)$|^p012/.test(pix_fmt)) return "p012le";
+  return pix_fmt;
+}
+
+/** Format a hardware decoder of `api` hands out. */
+export const surfaceFormat = (api: HwApi, pix_fmt?: string) => (api === "cuda" ? cudaSurfaceFormat(pix_fmt) : vulkanSurfaceFormat(pix_fmt));
+
+/** Surface format NVDEC hands out for a given software pixel format. */
 export function cudaSurfaceFormat(pix_fmt?: string): string | undefined {
   if (!pix_fmt) return undefined;
   if (/^yuv420p$|^yuvj420p$|^nv12$/.test(pix_fmt)) return "nv12";

@@ -5,14 +5,15 @@ import { useGraph } from "../store/graph";
 import { isParamChanged } from "../nodes/defs/encoders";
 
 /**
- * NVIDIA GPU picker (CUDA order). Lists GPUs by name once detected; with a single GPU it
- * only shows which one is used; falls back to a plain index field if detection fails.
+ * GPU picker: NVIDIA GPUs in CUDA order, or with `vulkan` every GPU in Vulkan order (which
+ * can differ). Lists GPUs by name once detected; with a single GPU it only shows which one is
+ * used; falls back to a plain index field if detection fails.
  */
-export function GpuSelect({ label, value, onChange, hint, help }: { label: string; value: string; onChange: (v: string) => void; hint?: string; help?: ReactNode }) {
-  const gpus = useGraph((s) => s.gpus);
-  const state = useGraph((s) => s.gpusState);
-  const error = useGraph((s) => s.gpusError);
-  const loadGpus = useGraph((s) => s.loadGpus);
+export function GpuSelect({ label, value, onChange, hint, help, vulkan }: { label: string; value: string; onChange: (v: string) => void; hint?: string; help?: ReactNode; vulkan?: boolean }) {
+  const gpus = useGraph((s) => (vulkan ? s.vulkanGpus : s.gpus));
+  const state = useGraph((s) => (vulkan ? s.vulkanGpusState : s.gpusState));
+  const error = useGraph((s) => (vulkan ? s.vulkanGpusError : s.gpusError));
+  const loadGpus = useGraph((s) => (vulkan ? s.loadVulkanGpus : s.loadGpus));
   useEffect(() => {
     void loadGpus();
   }, [loadGpus]);

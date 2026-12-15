@@ -70,6 +70,12 @@ export async function listGpus(encoder: string, s: Settings): Promise<GpuInfo[]>
   return invoke<GpuInfo[]>("list_gpus", { ffmpegPath: opt(s.ffmpegPath), encoder });
 }
 
+/** GPUs in Vulkan order (can differ from CUDA's), from a verbose Vulkan device init of this ffmpeg build. */
+export async function listVulkanGpus(s: Settings): Promise<GpuInfo[]> {
+  if (!isTauri()) return mockBackend.vulkanGpus();
+  return invoke<GpuInfo[]>("list_vulkan_gpus", { ffmpegPath: opt(s.ffmpegPath) });
+}
+
 /** Raw `ffmpeg -h filter=<name>` text (parsed by nodes/defs/generic). */
 export async function filterHelp(name: string, s: Settings): Promise<string> {
   if (!isTauri()) return mockBackend.filterHelp(name);

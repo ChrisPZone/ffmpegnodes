@@ -1,4 +1,5 @@
 import { useReactFlow } from "@xyflow/react";
+import { ApiBadge } from "../nodes/ui/ApiBadge";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { Capabilities } from "../model/types";
 import { useGraph } from "../store/graph";
@@ -56,6 +57,7 @@ export function ItemButton({
     >
       <span className="swatch" />
       <span className="palette-label">{it.label}</span>
+      {it.gpu && <ApiBadge api={it.gpu} />}
       {it.hint && <small>{it.hint}</small>}
     </button>
   );

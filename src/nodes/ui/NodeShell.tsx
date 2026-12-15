@@ -67,6 +67,8 @@ export function NodeShell(props: {
   outputContent?: ReactNode;
   /** Extra key that forces handle re-measurement when the layout changes without the pad list changing. */
   layoutKey?: string;
+  /** Tag right after the title (a GPU filter's API). */
+  badge?: ReactNode;
   /** Controls at the right of the title bar (e.g. the Output's on/off switch). */
   headerExtra?: ReactNode;
   children?: ReactNode;
@@ -87,6 +89,7 @@ export function NodeShell(props: {
     <div className={`node ${props.media ? `node-${props.media}` : "node-neutral"} ${props.selected ? "selected" : ""} ${errors ? "has-error" : ""} ${inactive ? "inactive" : ""} ${copies > 1 ? "foreach" : ""}`} title={inactive ? "Not rendered: only feeds disabled Outputs" : undefined}>
       <div className="node-header">
         <span className="node-title">{props.title}</span>
+        {props.badge}
         {props.subtitle && <span className="node-subtitle">{props.subtitle}</span>}
         {errors > 0 && <span className="badge badge-error" title={diags.map((d) => d.message).join("\n")}>{errors}</span>}
         {!errors && warnings > 0 && <span className="badge badge-warning" title={diags.map((d) => d.message).join("\n")}>{warnings}</span>}

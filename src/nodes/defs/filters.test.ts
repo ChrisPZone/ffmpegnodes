@@ -173,6 +173,14 @@ describe("palette search", () => {
     expect(paletteSections().some((s) => s.id === "output" || s.id === "encoders")).toBe(false);
   });
 
+  it("lists GPU filters per API with a badge instead of the name suffix", () => {
+    const gpu = (id: string) => paletteSections().find((s) => s.id === id)!;
+    expect(gpu("video:CUDA")).toMatchObject({ title: "GPU · CUDA (NVIDIA)" });
+    expect(gpu("video:CUDA").items.map((i) => `${i.label}:${i.gpu}`)).toEqual(["Scale:cuda", "Deinterlace:cuda", "Rotate / Flip:cuda", "Pad:cuda"]);
+    expect(gpu("video:Vulkan").items.map((i) => `${i.label}:${i.gpu}`)).toEqual(["Scale:vulkan", "Frame interpolation:vulkan", "Denoise NLM:vulkan"]);
+    expect(matchItems("scale vulkan").map((i) => i.key)[0]).toBe("filter:scale_vulkan");
+  });
+
   it("offers only nodes that can take a dropped wire", () => {
     const audioFrames = { side: "source" as const, type: { domain: "frames" as const, media: "audio" as const } };
     const ok = PALETTE_ITEMS.filter((it) => matchingPad(it.spec, audioFrames) !== undefined).map((i) => i.key);

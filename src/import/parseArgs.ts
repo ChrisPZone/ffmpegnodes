@@ -31,6 +31,8 @@ export interface ParsedCommand {
   filterComplex: string[];
   /** -y: true, -n: false, neither: undefined. */
   overwrite?: boolean;
+  /** Named devices of -init_hw_device ("vulkan=vk:1" → vk: { type: "vulkan", device: "1" }). */
+  hwDevices: Record<string, { type: string; device: string }>;
   notes: ImportNote[];
 }
 
@@ -82,7 +84,7 @@ function splitFlag(arg: string): { name: string; spec: string } {
 const isOption = (a: string) => a.length > 1 && a.startsWith("-") && !/^-\d/.test(a);
 
 export function parseArgs(argv: string[]): ParsedCommand {
-  const cmd: ParsedCommand = { inputs: [], outputs: [], filterComplex: [], notes: [] };
+  const cmd: ParsedCommand = { inputs: [], outputs: [], filterComplex: [], hwDevices: {}, notes: [] };
   let pending: RawOpt[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -106,6 +108,13 @@ export function parseArgs(argv: string[]): ParsedCommand {
       continue;
     }
     if (GLOBAL_SILENT.has(name)) continue;
+    // devices for uploads: ffmpegnodes adds them where the graph needs them
+    if (name === "init_hw_device") {
+      const m = /^(\w+)(?:=(\w+))?(?::([^,@]*))?/.exec(value!);
+      if (m?.[2]) cmd.hwDevices[m[2]] = { type: m[1], device: m[3] ?? "" };
+      continue;
+    }
+    if (name === "filter_hw_device") continue;
     if (GLOBAL_NOTED.has(name)) {
       cmd.notes.push({ level: "warning", text: `${a} is not imported.` });
       continue;

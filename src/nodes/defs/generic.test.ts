@@ -135,7 +135,16 @@ describe("generic filters in the palette and the command", () => {
   };
 
   it("offers the build's other filters, not sinks, hardware or curated ones", () => {
-    expect(genericItems(caps).map((i) => `${i.label}:${i.section}`)).toEqual(["aecho:ff:audio", "setpts:ff:video", "sine:ff:source", "vignette:ff:video"]);
+    expect(genericItems(caps).map((i) => `${i.label}:${i.section}${i.gpu ? `:${i.gpu}` : ""}`)).toEqual([
+      "aecho:ff:audio",
+      "scale_npp:ff:video:cuda",
+      "setpts:ff:video",
+      "sine:ff:source",
+      "vignette:ff:video",
+    ]);
+    expect(offerGeneric({ name: "hwupload_cuda", io: "V->V" })).toBe(false);
+    expect(offerGeneric({ name: "scale_vaapi", io: "V->V" })).toBe(false);
+    expect(offerGeneric({ name: "color_vulkan", io: "|->V" })).toBe(false);
     expect(offerGeneric({ name: "pan", io: "A->A" })).toBe(true);
     const ids = paletteSections([...genericItems(caps)]).map((s) => `${s.id}${s.heading ? `(${s.heading})` : ""}`);
     expect(ids).toEqual(["ff:video(All ffmpeg filters)", "ff:audio", "ff:source"]);

@@ -160,6 +160,11 @@ interface State {
   gpusState?: "loading" | "ok" | "error";
   gpusError?: string;
   loadGpus: (force?: boolean) => Promise<void>;
+  /** GPUs in Vulkan order (differs from CUDA's). Loaded lazily the first time a Vulkan GPU picker is shown. */
+  vulkanGpus?: GpuInfo[];
+  vulkanGpusState?: "loading" | "ok" | "error";
+  vulkanGpusError?: string;
+  loadVulkanGpus: (force?: boolean) => Promise<void>;
   setSettings: (s: Settings) => void;
   /** Changes only the canvas zoom step (no ffmpeg reload). */
   setZoomStep: (percent: number) => void;
@@ -525,8 +530,19 @@ export const useGraph = create<State>((set, get) => {
       }
     },
 
+    loadVulkanGpus: async (force) => {
+      const st = get().vulkanGpusState;
+      if (!force && (st === "loading" || st === "ok")) return;
+      set({ vulkanGpusState: "loading" });
+      try {
+        set({ vulkanGpus: await ipc.listVulkanGpus(get().settings), vulkanGpusState: "ok", vulkanGpusError: undefined });
+      } catch (e) {
+        set({ vulkanGpus: undefined, vulkanGpusState: "error", vulkanGpusError: String(e) });
+      }
+    },
+
     setSettings: (settings) => {
-      set({ settings, gpus: undefined, gpusState: undefined });
+      set({ settings, gpus: undefined, gpusState: undefined, vulkanGpus: undefined, vulkanGpusState: undefined });
       saveSettings(settings);
       void get().loadCaps();
     },
