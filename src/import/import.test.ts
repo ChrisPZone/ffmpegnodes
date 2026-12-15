@@ -141,6 +141,11 @@ describe("import", () => {
     ["input options and metadata", "ffmpeg -ss 00:01:00 -t 30 -i in.mkv -map 0:a -c:a:0 copy -metadata:s:a:0 language=ger -metadata:s:a:0 title=Deutsch -disposition:a:0 default -metadata title=Film out.mkv"],
     ["CBR", "ffmpeg -i in.mkv -map 0:v -c:v:0 libx264 -b:v:0 4M -bufsize:v:0 8M -minrate:v:0 4M -maxrate:v:0 4M o.mkv"],
     ["one still", 'ffmpeg -i in.mkv -filter_complex "[0:v]scale=640:-2[v]" -map [v] -c:v:0 png -frames:v 1 -update 1 still.png'],
+    ["Vulkan decode into a Vulkan filter", 'ffmpeg -hwaccel vulkan -hwaccel_output_format vulkan -i in.mkv -filter_complex "[0:v]fruc_vulkan=fps=50:perf=medium:grid=2,hwdownload,format=nv12[v]" -map [v] -c:v:0 libx264 -crf:v:0 20 o.mkv'],
+    ["Vulkan upload", 'ffmpeg -init_hw_device vulkan=vk:1 -filter_hw_device vk -hwaccel vulkan -hwaccel_device 1 -i in.mkv -filter_complex "[0:v]crop=iw:ih-280:0:140,hwupload,nlmeans_vulkan=s=3,hwdownload,format=nv12[v]" -map [v] -c:v:0 libx264 -crf:v:0 23 o.mkv'],
+    ["Vulkan encoder", 'ffmpeg -init_hw_device vulkan=vk -filter_hw_device vk -i in.mkv -filter_complex "[0:v]hwupload[v]" -map [v] -c:v:0 hevc_vulkan -b:v:0 8M -maxrate:v:0 12M -quality:v:0 2 -profile:v:0 main10 -rc_mode:v:0 vbr o.mkv'],
+    ["CUDA generic filters", 'ffmpeg -hwaccel cuda -hwaccel_output_format cuda -i in.mkv -filter_complex "[0:v]yadif_cuda=mode=send_field,hwdownload,format=nv12[v]" -map [v] -c:v:0 libx264 -crf:v:0 23 o.mkv'],
+    ["CUDA upload", 'ffmpeg -i in.mkv -filter_complex "[0:v]format=nv12,hwupload_cuda,bilateral_cuda=sigmaS=2,hwdownload,format=nv12[v]" -map [v] -c:v:0 libx264 -crf:v:0 23 o.mkv'],
     ["escaped drawtext", "ffmpeg -i in.mkv -filter_complex \"[0:v]drawtext=text=a\\\\\\:b\\, c:fontsize=48:fontcolor=white:x=(w-text_w)/2:y=h-text_h-40[v]\" -map [v] -c:v:0 libx264 -crf:v:0 23 o.mkv"],
   ];
   for (const [name, text] of roundTrips) {
@@ -149,6 +154,17 @@ describe("import", () => {
       expect(serialize(r.graph).args).toEqual(tokenize(text));
     });
   }
+
+  it("fixes a Vulkan filter that gets frames in system memory, and reads named Vulkan devices", () => {
+    const r = build('ffmpeg -hwaccel vulkan -i "in.mp4" -filter_complex "[0:v]fruc_vulkan=perf=medium:grid=2[v]" -map "[v]" -c:v:0 libx264 -crf:v:0 20 -map 0:a -c:a:0 aac -b:a:0 192k "out.mp4"');
+    const line = serialize(r.graph).args.join(" ");
+    const f = of(r.graph, "filter")[0].data as FilterNodeData;
+    expect(f.defId).toBe("fruc_vulkan");
+    expect(line).toContain("-hwaccel vulkan -hwaccel_output_format vulkan -i in.mp4 -filter_complex [0:v]fruc_vulkan=perf=medium:grid=2,hwdownload,format=nv12[v]");
+    const named = build("ffmpeg -init_hw_device vulkan=gpu:1 -filter_hw_device gpu -hwaccel vulkan -hwaccel_device gpu -i in.mkv -map 0:a -c:a:0 copy o.mkv");
+    expect((of(named.graph, "input")[0].data as InputNodeData).options.hwaccel_device).toBe("1");
+    expect(named.notes.filter((n) => n.level !== "info")).toEqual([]);
+  });
 
   it("sets CRF mode for -crf and keeps unknown options as extras", () => {
     const r = encoderSettings("libx264", "video", [

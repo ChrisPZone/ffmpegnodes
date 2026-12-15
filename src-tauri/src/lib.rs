@@ -29,6 +29,7 @@ pub fn run() {
             ffmpeg::ffprobe_version,
             ffmpeg::probe_file,
             ffmpeg::list_gpus,
+            ffmpeg::list_vulkan_gpus,
             ffmpeg::filter_help,
             letterbox::detect_letterbox,
             ffmpeg::run_job,

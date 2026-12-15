@@ -2,7 +2,9 @@
 import type { Capabilities, EncoderMedia, NodeData, PadType } from "../model/types";
 import { getPads, newEncoderData, newEncoderParamsData, newFilterData, newHdr10PlusData, newInputData, newMuxerData, newPreviewData, newSelectorData, padsCompatible } from "../nodes/defs";
 import { FILTERS, type FilterCategory } from "../nodes/defs/filters";
-import { ioMedia, newGenericFilterData, offerGeneric, parseIo } from "../nodes/defs/generic";
+import { filterHwApi, ioMedia, newGenericFilterData, offerGeneric, parseIo } from "../nodes/defs/generic";
+import type { HwApi } from "../model/format";
+import { API_NAMES, withoutApiSuffix } from "../nodes/ui/ApiBadge";
 
 export type PaletteSpec =
   | { kind: "input" }
@@ -52,6 +54,8 @@ export interface PaletteItem {
   description: string;
   /** ffmpeg filter name, for the "missing in this build" check. */
   ffFilter?: string;
+  /** GPU filters: the API badge (the label then leaves out "(CUDA)" / "(Vulkan)"). */
+  gpu?: HwApi;
   spec: PaletteSpec;
 }
 
@@ -63,18 +67,25 @@ export interface PaletteSection {
   items: PaletteItem[];
 }
 
-const VIDEO_CATEGORIES: FilterCategory[] = ["Geometry", "Time", "Color", "Cleanup", "Compose", "Utility", "GPU"];
+const VIDEO_CATEGORIES: FilterCategory[] = ["Geometry", "Time", "Color", "Cleanup", "Compose", "Utility", "CUDA", "Vulkan"];
 const AUDIO_CATEGORIES: FilterCategory[] = ["Levels", "EQ", "Cleanup", "Time", "Channels"];
-const CATEGORY_TITLES: Partial<Record<FilterCategory, string>> = { Channels: "Channels & mixing", Compose: "Compose & text", Color: "Color" };
+const CATEGORY_TITLES: Partial<Record<FilterCategory, string>> = {
+  Channels: "Channels & mixing",
+  Compose: "Compose & text",
+  Color: "Color",
+  CUDA: "GPU · CUDA (NVIDIA)",
+  Vulkan: "GPU · Vulkan",
+};
 
 const filterItems = (media: "video" | "audio"): PaletteItem[] =>
   FILTERS.filter((f) => (media === "video" ? f.media !== "audio" : f.media === "audio")).map((f) => ({
     key: `filter:${f.id}`,
-    label: f.label,
+    label: f.gpu ? withoutApiSuffix(f.label) : f.label,
+    gpu: f.gpu,
     hint: f.ffName,
     media: f.media === "av" ? undefined : f.media,
     section: `${media}:${f.category}`,
-    keywords: [...(f.keywords ?? []), f.category.toLowerCase(), media],
+    keywords: [...(f.keywords ?? []), f.category.toLowerCase(), media, ...(f.gpu ? ["gpu", f.gpu] : [])],
     description: f.description,
     ffFilter: f.ffName,
     spec: { kind: "filter", defId: f.id },
@@ -145,16 +156,18 @@ export function genericItems(caps?: Capabilities): PaletteItem[] {
     .map((f) => {
       const media = ioMedia(f.io);
       const source = parseIo(f.io).inputs.kind === "none";
+      const gpu = filterHwApi(f.name);
       return {
         key: `ff:${f.name}`,
         label: f.name,
         hint: f.io,
         media,
         section: source ? "ff:source" : media === "audio" ? "ff:audio" : "ff:video",
-        keywords: ["ffmpeg", ...(source ? ["source", "generate"] : [])],
+        keywords: ["ffmpeg", ...(source ? ["source", "generate"] : []), ...(gpu ? ["gpu", gpu] : [])],
+        gpu,
         description: `${f.description}
 
-Generic node: options are read from your ffmpeg.`,
+Generic node: options are read from your ffmpeg.${gpu ? ` Runs on the GPU (${API_NAMES[gpu]}): frames are moved there for it.` : ""}`,
         spec: { kind: "generic" as const, name: f.name, io: f.io, description: f.description },
       };
     })

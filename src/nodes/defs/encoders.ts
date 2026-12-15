@@ -522,6 +522,110 @@ const nvencSummary = (p: ParamValues) => {
   return `${rate} · ${p.preset ?? "p4"}`;
 };
 
+/**
+ * Vulkan Video encoders (names/ranges as in `ffmpeg -h encoder=hevc_vulkan`). They take Vulkan
+ * frames only; the pixel format is applied where frames are uploaded. Checked on NVIDIA: with no
+ * rate control set they write very large files, `rc_mode driver` fails, and the valid quality
+ * levels depend on the GPU. Their options are not in FFmpeg's docs.
+ */
+function vulkanParams(kind: "h264" | "hevc" | "av1"): EncoderParamDef[] {
+  const qpMax = kind === "av1" ? 255 : 51;
+  const params: EncoderParamDef[] = [
+    {
+      name: "vk_rc",
+      flag: "",
+      label: "Rate control",
+      type: "enum",
+      default: "cqp",
+      face: true,
+      options: [
+        { value: "cqp", label: "Constant QP" },
+        { value: "vbr", label: "VBR (target bitrate)" },
+        { value: "cbr", label: "CBR (constant bitrate)" },
+      ],
+      doc: false,
+    },
+    {
+      name: "qp",
+      flag: "qp",
+      label: "QP",
+      type: "int",
+      default: kind === "h264" ? 23 : kind === "hevc" ? 26 : 128,
+      min: 0,
+      max: qpMax,
+      emitDefault: true,
+      face: true,
+      description: `Quantizer 0–${qpMax}; lower = better quality, bigger file.`,
+      visibleIf: (p) => p.vk_rc === "cqp",
+      doc: false,
+    },
+    { name: "b", flag: "b", label: "Bitrate", type: "string", default: "5M", emitDefault: true, face: true, visibleIf: (p) => p.vk_rc !== "cqp" },
+    { name: "maxrate", flag: "maxrate", label: "Max rate", type: "string", default: "", visibleIf: (p) => p.vk_rc === "vbr" },
+    { name: "bufsize", flag: "bufsize", label: "Buffer size", type: "string", default: "", visibleIf: (p) => p.vk_rc !== "cqp" },
+    {
+      name: "quality",
+      flag: "quality",
+      label: "Quality level",
+      type: "int",
+      default: 0,
+      min: 0,
+      max: 15,
+      description: "0 = driver default; higher = slower and better. The valid range depends on the GPU (RTX 30: 0–5); a level it doesn't have stops the encode.",
+      doc: false,
+    },
+    { name: "g", flag: "g", label: "Keyframe interval", type: "string", default: "", description: "Frames between keyframes (empty = encoder default)" },
+    {
+      name: "tune",
+      flag: "tune",
+      label: "Tune",
+      type: "enum",
+      default: "default",
+      options: [{ value: "default" }, { value: "hq", label: "hq (high quality)" }, { value: "ll", label: "ll (low latency)" }, { value: "ull", label: "ull (ultra low latency)" }, { value: "lossless" }],
+      description: "A hint for the driver; not every driver uses it.",
+      doc: false,
+    },
+    {
+      name: "content",
+      flag: "content",
+      label: "Content",
+      type: "enum",
+      default: "default",
+      options: [{ value: "default" }, { value: "camera", label: "camera footage" }, { value: "desktop", label: "screen recording" }, { value: "rendered", label: "game or 3D" }],
+      description: "A hint for the driver; not every driver uses it.",
+      doc: false,
+    },
+  ];
+  if (kind === "h264") {
+    params.push({ name: "profile", flag: "profile", label: "Profile", type: "enum", default: "auto", options: opt(["constrained_baseline", "main", "high", "high444p"]) });
+  } else {
+    params.push(
+      { name: "profile", flag: "profile", label: "Profile", type: "enum", default: "auto", options: opt(kind === "hevc" ? ["main", "main10", "rext"] : ["main", "high", "professional"]) },
+      { name: "tier", flag: "tier", label: "Tier", type: "enum", default: "auto", options: opt(["main", "high"]), doc: false },
+    );
+  }
+  params.push(
+    { name: "level", flag: "level", label: "Level", type: "string", default: "", description: kind === "av1" ? "e.g. 51 for 5.1; empty = auto" : "e.g. 4.1; empty = auto" },
+    {
+      name: "pix_fmt",
+      flag: "pix_fmt",
+      label: "Pixel format",
+      type: "enum",
+      default: "auto",
+      // H.264 Vulkan encoding is 8-bit only
+      options: opt(kind === "h264" ? ["nv12"] : ["nv12", "p010le"]),
+      description: "Applied where frames are uploaded to the GPU. p010le gives 10-bit from 8-bit input.",
+    },
+  );
+  return params;
+}
+
+const vulkanDerived = (p: ParamValues): [string, string][] => [["rc_mode", String(p.vk_rc ?? "cqp")]];
+
+const vulkanSummary = (p: ParamValues) => {
+  const mode = String(p.vk_rc ?? "cqp");
+  return mode === "cqp" ? `QP ${p.qp}` : `${mode.toUpperCase()} ${p.b}`;
+};
+
 const rateSummary = (p: ParamValues) => (p.rc === "crf" ? `CRF ${p.crf}` : `${String(p.rc).toUpperCase()} ${p.b}`);
 const cbrDerived = (p: ParamValues): [string, string][] => (p.rc === "cbr" && p.b ? [["minrate", String(p.b)], ["maxrate", String(p.b)]] : []);
 
@@ -704,6 +808,19 @@ export const ENCODERS: EncoderSchema[] = [
       summaryParams: ["nv_rc", "cq", "qp", "b", "preset"],
     }),
   ),
+  ...(["h264", "hevc", "av1"] as const).map(
+    (kind): EncoderSchema => ({
+      codec: `${kind}_vulkan`,
+      media: "video",
+      label: `${kind === "h264" ? "H.264" : kind === "hevc" ? "H.265 / HEVC" : "AV1"} (Vulkan)`,
+      codecId: kind,
+      hardware: true,
+      params: vulkanParams(kind),
+      derived: vulkanDerived,
+      summary: vulkanSummary,
+      summaryParams: ["vk_rc", "qp", "b"],
+    }),
+  ),
   {
     codec: "aac",
     media: "audio",
@@ -868,7 +985,7 @@ export function guessCodecId(codec: string): string {
   if (c.includes("flac")) return "flac";
   if (c.includes("aac")) return "aac";
   if (c === "subrip") return "subrip";
-  return c.replace(/^lib/, "").replace(/_(nvenc|qsv|amf|vaapi|videotoolbox|mf|v4l2m2m)$/, "");
+  return c.replace(/^lib/, "").replace(/_(nvenc|qsv|amf|vaapi|videotoolbox|mf|v4l2m2m|vulkan|d3d12va)$/, "");
 }
 
 const genericSchemas = new Map<string, EncoderSchema>();

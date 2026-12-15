@@ -260,6 +260,53 @@ pub async fn list_gpus(ffmpeg_path: Option<String>, encoder: String) -> Result<V
     Ok(gpus)
 }
 
+/// Parses the "GPU listing:" block of a verbose Vulkan device init:
+/// "[Vulkan @ 0001]     0: NVIDIA GeForce RTX 3060 Ti (discrete) (0x2489)". The queue family
+/// lines that follow look alike, so only lines between "GPU listing:" and "selected" count.
+fn parse_vulkan_gpu_list(text: &str) -> Vec<GpuInfo> {
+    let mut out = Vec::new();
+    let mut listing = false;
+    for line in text.lines() {
+        if line.contains("GPU listing:") {
+            listing = true;
+            continue;
+        }
+        if !listing {
+            continue;
+        }
+        let Some(rest) = line.split_once("] ").map(|(_, r)| r.trim()) else { break };
+        let Some((idx, name)) = rest.split_once(": ") else { break };
+        let Ok(index) = idx.trim().parse::<u32>() else { break };
+        // drop the "(discrete) (0x2489)" tail
+        let name = match name.find(" (") {
+            Some(k) => &name[..k],
+            None => name,
+        };
+        out.push(GpuInfo { index, name: name.trim().to_string() });
+    }
+    out
+}
+
+/// GPUs in Vulkan order (the numbering -hwaccel_device and -init_hw_device vulkan use with
+/// Vulkan; it can differ from CUDA's).
+#[tauri::command]
+pub async fn list_vulkan_gpus(ffmpeg_path: Option<String>) -> Result<Vec<GpuInfo>, String> {
+    let ff = exe(&ffmpeg_path, "ffmpeg");
+    // Without an output ffmpeg exits with an error after creating the device; read stderr regardless.
+    let out = command(&ff)
+        .args(["-hide_banner", "-v", "verbose", "-init_hw_device", "vulkan"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("Could not start '{ff}': {e}"))?;
+    let log = String::from_utf8_lossy(&out.stderr);
+    let gpus = parse_vulkan_gpu_list(&log);
+    if gpus.is_empty() {
+        let last = log.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no output");
+        return Err(format!("No Vulkan GPU found ({})", last.trim()));
+    }
+    Ok(gpus)
+}
+
 #[tauri::command]
 pub async fn probe_file(
     path: String,
@@ -543,6 +590,19 @@ mod tests {
                 GpuInfo { index: 1, name: "NVIDIA RTX A2000 12GB".into() },
             ]
         );
+    }
+
+    #[test]
+    fn parses_vulkan_gpu_list() {
+        let text = "[Vulkan @ 0001] Supported layers:\n[Vulkan @ 0001] \tVK_LAYER_NV_optimus\n[Vulkan @ 0001] GPU listing:\n[Vulkan @ 0001]     0: NVIDIA GeForce RTX 3060 Ti (discrete) (0x2489)\n[Vulkan @ 0001]     1: NVIDIA GeForce RTX 4070 Ti (discrete) (0x2782)\n[Vulkan @ 0001] Device 0 selected: NVIDIA GeForce RTX 3060 Ti (discrete) (0x2489)\n[Vulkan @ 0001]     0: graphics compute transfer sparse (queues: 16)\n";
+        assert_eq!(
+            parse_vulkan_gpu_list(text),
+            vec![
+                GpuInfo { index: 0, name: "NVIDIA GeForce RTX 3060 Ti".into() },
+                GpuInfo { index: 1, name: "NVIDIA GeForce RTX 4070 Ti".into() },
+            ]
+        );
+        assert!(parse_vulkan_gpu_list("[Vulkan @ 0001] Device creation failed\n").is_empty());
     }
 
     #[test]

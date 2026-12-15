@@ -18,6 +18,7 @@ import { letterboxAutoDetectPath, LETTERBOX_ID } from "../../model/letterbox";
 import { Toggle } from "../../inspector/widgets";
 import type { GEdge, GNode } from "../../model/types";
 import { NodeShell, PadGroup, PadRow } from "./NodeShell";
+import { ApiBadge, withoutApiSuffix } from "./ApiBadge";
 
 const basename = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
@@ -26,7 +27,8 @@ function faceValue(p: ParamDef, value: unknown): string {
   const v = String(value ?? p.default);
   if (p.type === "file") return v ? basename(v) : "—";
   if (p.type === "bool") return v === "true" ? "on" : "off";
-  return p.options?.find((o) => o.value === v)?.label ?? (v === "" ? "—" : v);
+  // an empty value shows the placeholder (what ffmpeg does without it: "60", "to end")
+  return p.options?.find((o) => o.value === v)?.label ?? (v === "" ? (p.placeholder ?? "—") : v);
 }
 
 /** One label/value row; long values are cut off, with the whole value in the tooltip. */
@@ -118,7 +120,7 @@ function FilterNode({ id, data, selected }: NodeProps<AppNode>) {
     ? (def?.params.filter((p) => !p.ui && isParamChanged(p, d.params[p.name])) ?? [])
     : (def?.params.filter((p) => p.face && visible(p)) ?? []);
   return (
-    <NodeShell id={id} title={nodeTitle(d)} subtitle={isLb ? (d.letterbox?.running ? "detecting…" : "crop") : d.generic ? (d.generic.help ? "ffmpeg filter" : d.generic.error ? "options unavailable" : "reading options…") : def?.ffName} media={nodeMedia(d)} selected={selected} inputs={pads.inputs} outputs={pads.outputs}>
+    <NodeShell id={id} title={def?.gpu ? withoutApiSuffix(nodeTitle(d)) : nodeTitle(d)} badge={def?.gpu && <ApiBadge api={def.gpu} />} subtitle={isLb ? (d.letterbox?.running ? "detecting…" : "crop") : d.generic ? (d.generic.help ? "ffmpeg filter" : d.generic.error ? "options unavailable" : "reading options…") : def?.ffName} media={nodeMedia(d)} selected={selected} inputs={pads.inputs} outputs={pads.outputs}>
       {face.length > 0 && (
         <div className="face">
           {face.map((p) => (

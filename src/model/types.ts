@@ -103,9 +103,9 @@ export interface InputOptions {
   ss: string;
   t: string;
   hwaccel: string;
-  /** -hwaccel_device: GPU index for cuda/d3d11va, device path for vaapi. "" = default. */
+  /** -hwaccel_device: GPU index for cuda/d3d11va (vulkan: in Vulkan's order), device path for vaapi. "" = default. */
   hwaccel_device: string;
-  /** cuda only: "auto" keeps decoded frames in GPU memory when every consumer can take them. */
+  /** cuda / vulkan only: "auto" keeps decoded frames in GPU memory when every consumer can take them. */
   gpuFrames: "auto" | "off";
   threads: string;
   r: string;

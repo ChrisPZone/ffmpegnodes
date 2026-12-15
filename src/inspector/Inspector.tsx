@@ -3,7 +3,7 @@ import { BatchSection } from "./BatchSection";
 import { exrChannels, OUTPUT_FILTERS, pickFolder, pickOpenFile, pickSaveFile } from "../ipc/ffmpeg";
 import { autoExrLayer, exrLayers, type ExrHeader } from "../model/exr";
 import { describeFormat, formatFromStream } from "../model/format";
-import { encoderOnGpuFrames, gpuResidency, isGpuEncoder, upstreamInput } from "../model/hw";
+import { apiLabel, encoderOnGpuFrames, gpuResidency, isGpuEncoder, upstreamInput, type HwApi } from "../model/hw";
 import { encodersUsing, paramsNodeOf, PARAMS_PAD, resolveEncoder } from "../model/encoders";
 import type { AutoName, EncoderNodeData, EncoderParamsNodeData, FilterNodeData, GNode, Hdr10PlusNodeData, InputNodeData, InputOptions, Media, MuxerNodeData, MuxSlot, NodeData, ParamDef, ParamValues, PreviewNodeData, SelectorNodeData } from "../model/types";
 import { channelsName, describePick, rankStreams, selectorPick } from "../model/selectors";
@@ -325,8 +325,8 @@ function InputInspector({ id, d }: { id: string; d: InputNodeData }) {
             ))}
           </select>
         </Field>
-        {d.options.hwaccel === "cuda" && <CudaInputOptions id={id} d={d} setOpt={setOpt} />}
-        {d.options.hwaccel && d.options.hwaccel !== "cuda" && d.options.hwaccel !== "auto" && (
+        {(d.options.hwaccel === "cuda" || d.options.hwaccel === "vulkan") && <GpuInputOptions id={id} d={d} api={d.options.hwaccel} setOpt={setOpt} />}
+        {d.options.hwaccel && d.options.hwaccel !== "cuda" && d.options.hwaccel !== "vulkan" && d.options.hwaccel !== "auto" && (
           <Field label="Device (-hwaccel_device)" hint="Leave empty for the system default" help={inputHelp("hwaccel_device")} changed={set("hwaccel_device")}>
             <input
               type="text"
@@ -368,7 +368,7 @@ function InputInspector({ id, d }: { id: string; d: InputNodeData }) {
   );
 }
 
-function CudaInputOptions({ id, d, setOpt }: { id: string; d: InputNodeData; setOpt: (k: keyof InputOptions, v: string) => void }) {
+function GpuInputOptions({ id, d, api, setOpt }: { id: string; d: InputNodeData; api: HwApi; setOpt: (k: keyof InputOptions, v: string) => void }) {
   const nodes = useGraph((s) => s.nodes);
   const edges = useGraph((s) => s.edges);
   const r = gpuResidency({ nodes, edges }).get(id);
@@ -379,14 +379,21 @@ function CudaInputOptions({ id, d, setOpt }: { id: string; d: InputNodeData; set
     explain = (
       <>
         Frames are copied to system memory because <b>{r.blocker.label}</b> ({r.blocker.reason}) uses them.
-        {r.blocker.reason === "CPU filter" && " Use GPU filters such as Scale (CUDA) to keep them on the GPU."}
+        {r.blocker.reason === "CPU filter" && ` Use GPU filters such as Scale (${apiLabel(api)}) to keep them on the GPU.`}
       </>
     );
-  else explain = "Connect a video stream to an nvenc encoder to keep frames on the GPU.";
+  else explain = api === "cuda" ? "Connect a video stream to an nvenc encoder to keep frames on the GPU." : "Connect a video stream to a Vulkan filter or encoder to keep frames on the GPU.";
   return (
     <>
-      <GpuSelect label="GPU (-hwaccel_device)" value={d.options.hwaccel_device} onChange={(v) => setOpt("hwaccel_device", v)} help={inputHelp("hwaccel_device")} />
-      <Field label="Keep frames on GPU" changed={d.options.gpuFrames === "off"} hint="Auto adds -hwaccel_output_format cuda when every consumer of the decoded video runs on the GPU">
+      <GpuSelect
+        label="GPU (-hwaccel_device)"
+        value={d.options.hwaccel_device}
+        onChange={(v) => setOpt("hwaccel_device", v)}
+        help={inputHelp("hwaccel_device")}
+        vulkan={api === "vulkan"}
+        hint={api === "vulkan" ? "Vulkan numbers GPUs in its own order" : undefined}
+      />
+      <Field label="Keep frames on GPU" changed={d.options.gpuFrames === "off"} hint={`Auto adds -hwaccel_output_format ${api} when every consumer of the decoded video runs on the GPU`}>
         <select value={d.options.gpuFrames} onChange={(e) => setOpt("gpuFrames", e.target.value)}>
           <option value="auto">Auto</option>
           <option value="off">Off</option>
@@ -577,6 +584,13 @@ function EncoderInspector({ id, d }: { id: string; d: EncoderNodeData }) {
   );
 }
 
+/** Preset groups of the encoder picker; the option text keeps the full name, which a closed select shows alone. */
+const ENCODER_GROUPS: { label: string; has: (codec: string) => boolean }[] = [
+  { label: "CPU", has: (c) => !/_(nvenc|vulkan)$/.test(c) },
+  { label: "NVIDIA NVENC", has: (c) => /_nvenc$/.test(c) },
+  { label: "Vulkan", has: (c) => /_vulkan$/.test(c) },
+];
+
 function EncoderParamsInspector({ id, d }: { id: string; d: EncoderParamsNodeData }) {
   const update = useUpdate<EncoderParamsNodeData>(id);
   const users = useGraph((s) => encodersUsing(s as unknown as { nodes: GNode[]; edges: typeof s.edges }, id).length);
@@ -623,13 +637,20 @@ function EncoderParamsInspector({ id, d }: { id: string; d: EncoderParamsNodeDat
       <Section title="Codec" changed={main.some(changed)} help={<HelpButton label={`Help for the ${d.codec} encoder`}>{() => <EncoderHelpContent codec={d.codec} />}</HelpButton>}>
         <Field label="Encoder">
           <select value={d.codec} onChange={(e) => setCodec(e.target.value)}>
-            <optgroup label="With presets">
-              {known.map((k) => (
-                <option key={k.codec} value={k.codec}>
-                  {k.label}{caps && available.size && !available.has(k.codec) ? " — not in your ffmpeg" : ""}
-                </option>
-              ))}
-            </optgroup>
+            {ENCODER_GROUPS.map(({ label, has }) => {
+              const group = known.filter((k) => has(k.codec));
+              return (
+                group.length > 0 && (
+                  <optgroup key={label} label={label}>
+                    {group.map((k) => (
+                      <option key={k.codec} value={k.codec}>
+                        {k.label}{caps && available.size && !available.has(k.codec) ? " — not in your ffmpeg" : ""}
+                      </option>
+                    ))}
+                  </optgroup>
+                )
+              );
+            })}
             {images.length > 0 && (
               <optgroup label="Image sequences">
                 {images.map((k) => (

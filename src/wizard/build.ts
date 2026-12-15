@@ -47,7 +47,7 @@ export const hasNvenc = (caps?: Capabilities) => !!caps?.encoders.some((e) => /_
 /** Encoders offered in the wizard: those of this ffmpeg build (all known ones when caps are missing); only nvenc with GPU on. */
 export function codecChoices(media: EncoderMedia, caps: Capabilities | undefined, gpu = false) {
   return ENCODERS.filter(
-    (e) => e.media === media && (!caps || caps.encoders.some((c) => c.name === e.codec)) && (!gpu || e.hardware),
+    (e) => e.media === media && (!caps || caps.encoders.some((c) => c.name === e.codec)) && (!gpu || /_nvenc$/.test(e.codec)),
   ).map((e) => ({ value: e.codec, label: e.label }));
 }
 

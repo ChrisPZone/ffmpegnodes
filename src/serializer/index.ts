@@ -14,8 +14,9 @@ import {
 import { resolveEncoders } from "../model/encoders";
 import { activeGraph } from "../model/active";
 import { inputDemuxArgs } from "../model/sequence";
-import { encoderOnGpuFrames, gpuResidency, transferInto, uploadDevice } from "../model/hw";
-import { cudaUploadFormat } from "../model/format";
+import { encoderOnGpuFrames, gpuResidency, needsVulkanFrames, transferInto, uploadDevice, vulkanUploadDevice } from "../model/hw";
+import { uploadFormat } from "../model/format";
+import { filterDefOf, filterUploadFormat } from "../nodes/defs/generic";
 import { negotiate } from "../validation/negotiate";
 import { getEncoderSchema, isParamVisible, withDefaults } from "../nodes/defs/encoders";
 import { findPad, getPads, HDR10PLUS_IN, parseInputPad, typeRelativeIndex } from "../nodes/defs";
@@ -69,6 +70,9 @@ export function inputStreamSpec(input: GNode<InputNodeData>, inputIdx: number, s
   return rel.count === 1 ? `${inputIdx}:${letter}` : `${inputIdx}:${letter}:${rel.k}`;
 }
 
+/** Name of the Vulkan device the command creates for uploads (`-init_hw_device vulkan=vk`). */
+export const VULKAN_DEVICE = "vk";
+
 export function encoderArgs(d: ResolvedEncoderData, spec: string, opts: { gpuFrames?: boolean } = {}): string[] {
   const schema = getEncoderSchema(d.codec, d.media);
   const out = [`-c:${spec}`, d.codec];
@@ -77,6 +81,8 @@ export function encoderArgs(d: ResolvedEncoderData, spec: string, opts: { gpuFra
     if (!p.flag || !isParamVisible(p, params)) continue;
     // nvenc encodes on the device its GPU frames live on; -gpu would be ignored
     if (p.name === "gpu" && opts.gpuFrames) continue;
+    // Vulkan encoders take Vulkan frames only: their pixel format is applied at the upload
+    if (p.name === "pix_fmt" && needsVulkanFrames(d.codec)) continue;
     const v = params[p.name];
     const s = val(v);
     if (s === "" || s === "auto") continue;
@@ -208,18 +214,52 @@ export function serialize(input: Graph, opts: SerializeOptions = {}): SerializeR
   };
 
   // ---- 3. filtergraph
-  // frames move between system and GPU memory where a CUDA node meets a CPU one
+  // frames move between system and GPU memory where a GPU node meets a CPU one (or one of the other API)
   const neg = negotiate(graph);
+  let vulkanUploads = false;
+  /**
+   * GPU filters with several inputs need the same software format on all of them (overlay_vulkan:
+   * "Mismatching sw formats", overlay_cuda fails too): an upload into a later input takes the
+   * first input's format in GPU memory.
+   */
+  const firstInputFormat = (consumer: GNode, src: FrameSource): string | undefined => {
+    if (consumer.data.kind !== "filter") return undefined;
+    const def = filterDefOf(consumer.data);
+    const pads = def?.inputs(consumer.data.params).filter((p) => p.type.media === "video") ?? [];
+    if (!def?.gpu || pads.length < 2) return undefined;
+    const e0 = incoming(consumer.id, pads[0].id);
+    if (!e0 || (e0.source === src.nodeId && (e0.sourceHandle ?? "") === src.padId)) return undefined;
+    const f0 = neg.padFormat(e0.source, e0.sourceHandle ?? "");
+    if (f0?.media !== "video") return undefined;
+    return f0.hw === def.gpu ? f0.pix_fmt : filterUploadFormat(def, f0.pix_fmt);
+  };
   const transfer = (consumerId: string, src: FrameSource): string | undefined => {
     const consumer = nodes.get(consumerId);
     const t = consumer && transferInto(graph, residency, consumer, src);
     if (!t) return undefined;
     const f = neg.padFormat(src.nodeId, src.padId);
-    const pix = f?.media === "video" ? f.pix_fmt : undefined;
-    if (t === "download") return `hwdownload,format=${pix ?? "nv12"}`;
-    const up = cudaUploadFormat(pix);
-    const dev = uploadDevice(graph, consumerId);
-    return `${up && up !== pix ? `format=${up},` : ""}hwupload_cuda${dev ? `=device=${dev}` : ""}`;
+    let pix = f?.media === "video" ? f.pix_fmt : undefined;
+    const parts: string[] = [];
+    if (t.download) {
+      pix ??= "nv12";
+      parts.push(`hwdownload,format=${pix}`);
+    }
+    if (t.upload) {
+      // a Vulkan encoder's pixel format is applied here, since it takes no -pix_fmt
+      const ed = consumer.data.kind === "encoder" ? (consumer.data as ResolvedEncoderData) : undefined;
+      const set = ed?.params.pix_fmt && ed.params.pix_fmt !== "auto" ? String(ed.params.pix_fmt) : undefined;
+      const def = consumer.data.kind === "filter" ? filterDefOf(consumer.data) : undefined;
+      const up = set ? uploadFormat(t.upload, set) : (firstInputFormat(consumer, src) ?? (def ? filterUploadFormat(def, pix) : uploadFormat(t.upload, pix)));
+      const fmt = up && up !== pix ? `format=${up},` : "";
+      if (t.upload === "cuda") {
+        const dev = uploadDevice(graph, consumerId);
+        parts.push(`${fmt}hwupload_cuda${dev ? `=device=${dev}` : ""}`);
+      } else {
+        vulkanUploads = true;
+        parts.push(`${fmt}hwupload`);
+      }
+    }
+    return parts.join(",");
   };
   const fg = new FilterGraphBuilder(
     nodes,
@@ -300,6 +340,11 @@ export function serialize(input: Graph, opts: SerializeOptions = {}): SerializeR
 
   // ---- 5. assemble: inputs, filtergraph, outputs
   const args: string[] = [];
+  // hwupload into Vulkan frames needs a device; Vulkan filters on decoded frames use the frames' own
+  if (vulkanUploads) {
+    const dev = vulkanUploadDevice(graph);
+    args.push("-init_hw_device", `vulkan=${VULKAN_DEVICE}${dev ? `:${dev}` : ""}`, "-filter_hw_device", VULKAN_DEVICE);
+  }
   let durationSec: number | undefined;
   for (const id of inputOrder) {
     const n = nodes.get(id) as GNode<InputNodeData>;
@@ -307,7 +352,8 @@ export function serialize(input: Graph, opts: SerializeOptions = {}): SerializeR
     if (o.hwaccel.trim()) {
       args.push("-hwaccel", o.hwaccel.trim());
       if (o.hwaccel_device?.trim()) args.push("-hwaccel_device", o.hwaccel_device.trim());
-      if (residency.get(id)?.resident) args.push("-hwaccel_output_format", "cuda");
+      const res = residency.get(id);
+      if (res?.resident) args.push("-hwaccel_output_format", res.api);
     }
     if (o.threads.trim()) args.push("-threads", o.threads.trim());
     if (o.r.trim()) args.push("-r", o.r.trim());

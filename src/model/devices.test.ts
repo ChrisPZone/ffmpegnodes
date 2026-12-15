@@ -48,6 +48,23 @@ class G {
 }
 
 describe("jobDevices", () => {
+  it("Vulkan decode, filter and encoder on the Input's Vulkan GPU, named from the Vulkan list", () => {
+    const g = new G();
+    const inp = g.input({ hwaccel: "vulkan", hwaccel_device: "1" });
+    const f = g.add(newFilterData("nlmeans_vulkan"));
+    const v = g.add(encoder("video", "h264_vulkan"));
+    const mux = g.add(newMuxerData("o.mkv"));
+    g.link(inp, "f0", f);
+    g.link(f, "out", v);
+    g.toMux(v, "out", mux);
+    const d = g.devices();
+    const vk1 = { kind: "vulkan", index: "1" };
+    expect(d.decode).toEqual([vk1]);
+    expect(d.filters).toEqual([vk1]);
+    expect(d.encode).toEqual([vk1]);
+    expect(deviceLabel(d.encode[0], [{ index: 1, name: "NVIDIA GeForce RTX 3060 Ti" }], { vulkanGpus: [{ index: 1, name: "NVIDIA GeForce RTX 4070 Ti" }] })).toBe("Vulkan 1 · RTX 4070 Ti");
+  });
+
   it("CPU only, with copied subtitles", () => {
     const g = new G();
     const inp = g.input();

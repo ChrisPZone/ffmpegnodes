@@ -13,9 +13,9 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
 - Stream Selectors: pick streams by rule (language, channels, forced/SDH …), so one graph works for many source files; one selector can pick several streams and repeat its chain for each
 - Batch: run one graph over many files or patterns like `X:\videos\*.mkv`, spread over several NVIDIA GPUs
 - 500+ filter nodes: a curated set with friendly settings, plus every filter in your ffmpeg build
-- Encoder presets: x264, x265, SVT-AV1, VP9, ProRes and NVIDIA NVENC (H.264, HEVC, AV1); AAC, Opus, MP3, AC-3/E-AC-3, FLAC, ALAC and PCM
+- Encoder presets: x264, x265, SVT-AV1, VP9, ProRes, NVIDIA NVENC and Vulkan (H.264, HEVC, AV1); AAC, Opus, MP3, AC-3/E-AC-3, FLAC, ALAC and PCM
 - One parameters node can feed many encoders, e.g. five audio tracks with the same settings
-- GPU pipeline: CUDA decode, GPU filters and NVENC encode, keeping frames on the GPU
+- GPU pipeline: CUDA or Vulkan decode, GPU filters (CUDA, Vulkan) and NVENC or Vulkan encode, keeping frames on the GPU
 - **?** help for every filter, encoder and option, from the official ffmpeg docs (works offline)
 - Checks before running: formats along each wire, container compatibility, one-click fixes
 - Automatic letterbox detection and crop
@@ -105,8 +105,9 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
     - **GPU lanes:** a graph that runs on one NVIDIA GPU runs on every GPU at the same time, each taking the next file, so 10 files on 2 GPUs finish in about half the time. Settings → Batch sets the files at the same time per GPU and turns this off.
     - The batch popup lists each file with its state, output and GPU. Click a file for its job.
   - **Preview:** wire any video frames pad into it to see one frame of the graph at that point. ffmpeg renders just the nodes upstream of it. Click the thumbnail for a viewer with wheel zoom, drag to pan, and Fit / 50% / 1× / 2× / 4× (1× is one image pixel per screen pixel). Set the time in the Inspector, e.g. `00:03:45` or `55`. It re-renders shortly after the graph changes; switch that off for heavy graphs. Previews are not part of the command.
-- **Codecs:** libx264/libx265, SVT-AV1 (AV1 on the CPU), VP9 (libvpx) and ProRes (prores_ks); NVIDIA NVENC (H.264, HEVC, AV1) with GPU selection; AAC, libfdk_aac, Opus, MP3, AC-3, E-AC-3, FLAC, ALAC and PCM (16/24-bit, 32-bit float); mov_text, srt, ass and WebVTT; plus stream copy.
-- **GPU pipeline:** CUDA decoding, Scale (CUDA), then nvenc. Frames stay on the GPU whenever every step can use them.
+- **Codecs:** libx264/libx265, SVT-AV1 (AV1 on the CPU), VP9 (libvpx) and ProRes (prores_ks); NVIDIA NVENC (H.264, HEVC, AV1) with GPU selection; Vulkan Video (H.264, HEVC, AV1: constant QP, VBR, CBR, quality level); AAC, libfdk_aac, Opus, MP3, AC-3, E-AC-3, FLAC, ALAC and PCM (16/24-bit, 32-bit float); mov_text, srt, ass and WebVTT; plus stream copy.
+- **GPU pipeline:** CUDA decoding, Scale (CUDA) and every other `*_cuda` filter of your ffmpeg (`yadif_cuda`, `overlay_cuda`, `bilateral_cuda` …), then nvenc. Frames stay on the GPU whenever every step can use them. The palette lists the GPU filters under "GPU · CUDA" and "GPU · Vulkan", and the canvas and palette tag them with the API; the encoder picker groups its presets into CPU, NVIDIA NVENC and Vulkan.
+  - **Vulkan:** Vulkan decoding, Frame interpolation (`fruc_vulkan`), Denoise NLM (`nlmeans_vulkan`), Scale (Vulkan) and every other `*_vulkan` filter of your ffmpeg, and the Vulkan encoders (`h264_vulkan`, `hevc_vulkan` …). The command uploads and downloads frames where they change between system, CUDA and Vulkan memory. Vulkan numbers GPUs in its own order, so the Input's GPU picker lists them that way.
 - **Checks before running:**
   - Formats such as size, pixel format and sample rate are worked out along each wire.
   - Problems appear in the *Problems* tab.
@@ -175,10 +176,10 @@ pnpm typecheck
 pnpm test
 ```
 
-End-to-end runs against a real ffmpeg are opt-in. They need `ffmpeg` / `ffprobe` with libx265 on PATH, and the second variable adds the NVENC/CUDA runs:
+End-to-end runs against a real ffmpeg are opt-in. They need `ffmpeg` / `ffprobe` with libx265 on PATH, the second variable adds the NVENC/CUDA runs and the third the Vulkan ones (Frame interpolation needs an NVIDIA RTX GPU):
 
 ```bash
-FFMPEG_E2E=1 FFMPEG_E2E_NVENC=1 pnpm test
+FFMPEG_E2E=1 FFMPEG_E2E_NVENC=1 FFMPEG_E2E_VULKAN=1 pnpm test
 ```
 
 The Rust side (process handling, letterbox detection, HDR10+ analysis and inject):
@@ -206,7 +207,7 @@ cd src-tauri && cargo test
 | `src/batch/` | batch runs: per-file preparation (probe, bars, sequence, EXR layer), GPU lanes, the queue |
 | `src/store/` | zustand store, duplicate, project files, autosave |
 | `src/ipc/` | typed Tauri bridge and the browser mock |
-| `src-tauri/src/ffmpeg.rs` | runs ffprobe/ffmpeg (argument lists only, never a shell), streams `-progress`, cancel, GPU list, filter help, folder listing |
+| `src-tauri/src/ffmpeg.rs` | runs ffprobe/ffmpeg (argument lists only, never a shell), streams `-progress`, cancel, GPU lists (CUDA, Vulkan), filter help, folder listing |
 | `src-tauri/src/batch.rs` | expands batch lists (`*` / `?` / `**` patterns), checks for existing outputs |
 | `src-tauri/src/letterbox.rs` | black-bar detection on sampled frames |
 | `src-tauri/src/preview.rs` | renders one Preview frame to memory (PNG on stdout), cancellable per node |

@@ -3,7 +3,7 @@ import type { SerializeResult } from "../serializer";
 import { useGraph, type JobState } from "../store/graph";
 import { RUN_PREFIX, RUN_PREFIX_STDERR } from "./derived";
 import { OutputInfoParser, parseProgress } from "./jobInfo";
-import { jobDevices, usesNvidiaGpu } from "../model/devices";
+import { jobDevices, usesNvidiaGpu, usesVulkan } from "../model/devices";
 import { cancelAllPreviews } from "./previews";
 import type { GNode, Graph } from "../model/types";
 import { hdr10plusPlan, type Hdr10PlusPlan } from "../serializer/hdr10plus";
@@ -69,6 +69,7 @@ export async function startRun(ser: SerializeResult, errors: number, opts: { gra
   const devices = jobDevices(graph, ser);
   // GPU names for the popup; the list is otherwise only loaded when a GPU picker is shown
   if (usesNvidiaGpu(devices) && !st.gpusState) void st.loadGpus();
+  if (usesVulkan(devices) && !st.vulkanGpusState) void st.loadVulkanGpus();
   // HDR10+ streams: extra steps around the encode (ui/hdr10plusJob.ts)
   const plan = hdr10plusPlan(graph, ser);
   const hdr = plan.outputs.length > 0;

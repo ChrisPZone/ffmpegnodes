@@ -6,6 +6,9 @@ import { formatCommand } from "./shellQuote";
 import { encoderArgs, serialize } from "./index";
 import { encoderDefaults } from "../nodes/defs";
 import { encoder, pushNode } from "../test/fixtures";
+import { newGenericFilterData } from "../nodes/defs/generic";
+import { negotiate } from "../validation/negotiate";
+import { validate } from "../validation/diagnostics";
 
 // ---------------------------------------------------------------- tiny graph DSL
 
@@ -410,6 +413,132 @@ describe("GPU pipeline", () => {
     g.link(inp, "f0", enc, "in");
     g.toMux(enc, "out", mux);
     expect(serialize(g.graph).args).not.toContain("-hwaccel_output_format");
+  });
+});
+
+describe("Vulkan pipeline", () => {
+  const withVideo = (pix_fmt: string): ProbeResult => ({ ...MKV_PROBE, streams: MKV_PROBE.streams.map((s) => (s.codec_type === "video" ? { ...s, pix_fmt } : s)) });
+  const input = (g: G, hwaccel = "", extra: Partial<ReturnType<typeof newInputData>["options"]> = {}, probe = MKV_PROBE) =>
+    g.add({ ...newInputData("in.mkv"), probe, options: { ...newInputData("").options, hwaccel, ...extra } });
+  const vk = (name: string) => newGenericFilterData({ name, io: "V->V", description: "" });
+  const chain = (inp: (g: G) => string, defs: ReturnType<typeof newFilterData>[], enc: ReturnType<typeof encoder> = encoder("video", "libx264")) => {
+    const g = new G();
+    let from = inp(g);
+    let pad = "f0";
+    for (const d of defs) {
+      const f = g.add(d);
+      const def = d.defId === "generic";
+      g.link(from, pad, f, def ? "in0" : "in");
+      from = f;
+      pad = def ? "out0" : "out";
+    }
+    const e = g.add(enc);
+    const mux = g.add(newMuxerData("o.mkv"));
+    g.link(from, pad, e, "in");
+    g.toMux(e, "out", mux);
+    const args = serialize(g.graph).args;
+    const fc = args.includes("-filter_complex") ? args[args.indexOf("-filter_complex") + 1] : undefined;
+    return { g, args, fc, line: args.join(" ") };
+  };
+  const fruc = { ...newFilterData("fruc_vulkan"), params: { ...newFilterData("fruc_vulkan").params, perf: "medium", grid: "2" } };
+
+  it("keeps Vulkan-decoded frames on the GPU through a Vulkan filter, then downloads them for x264", () => {
+    const { args, fc } = chain((g) => input(g, "vulkan"), [fruc]);
+    expect(args.slice(0, 6)).toEqual(["-hwaccel", "vulkan", "-hwaccel_output_format", "vulkan", "-i", "in.mkv"]);
+    expect(fc).toBe("[0:v]fruc_vulkan=perf=medium:grid=2,hwdownload,format=nv12[v]");
+  });
+
+  it("creates a Vulkan device only when it uploads, on the Vulkan Input's GPU", () => {
+    const cpu = chain((g) => input(g), [newFilterData("scale_vulkan")]);
+    expect(cpu.args.slice(0, 6)).toEqual(["-init_hw_device", "vulkan=vk", "-filter_hw_device", "vk", "-i", "in.mkv"]);
+    expect(cpu.fc).toBe("[0:v]hwupload,scale_vulkan=w=1920:h=-2,hwdownload,format=yuv420p[v]");
+    const crop = { ...newFilterData("crop"), params: { ...newFilterData("crop").params, w: "iw", h: "ih-280", x: "0", y: "140" } };
+    const blocked = chain((g) => input(g, "vulkan", { hwaccel_device: "1" }), [crop, newFilterData("nlmeans_vulkan")]);
+    expect(blocked.args.slice(0, 8)).toEqual(["-init_hw_device", "vulkan=vk:1", "-filter_hw_device", "vk", "-hwaccel", "vulkan", "-hwaccel_device", "1"]);
+    expect(blocked.args).not.toContain("-hwaccel_output_format");
+    // Vulkan decoding hands out nv12, also after the copy to system memory
+    expect(blocked.fc).toBe("[0:v]crop=iw:ih-280:0:140,hwupload,nlmeans_vulkan,hwdownload,format=nv12[v]");
+  });
+
+  it("converts formats Vulkan can't hold before the upload", () => {
+    expect(chain((g) => input(g, "", {}, withVideo("rgb24")), [newFilterData("scale_vulkan")]).fc).toBe(
+      "[0:v]format=rgba,hwupload,scale_vulkan=w=1920:h=-2,hwdownload,format=rgba[v]",
+    );
+  });
+
+  it("treats *_vulkan generic filters as Vulkan filters that keep the pixel format", () => {
+    const { args, fc } = chain((g) => input(g, "vulkan", {}, withVideo("yuv420p10le")), [vk("hflip_vulkan")], encoder("video", "libx265"));
+    expect(args).toContain("-hwaccel_output_format");
+    expect(fc).toBe("[0:v]hflip_vulkan,hwdownload,format=p010le[v]");
+  });
+
+  it("treats *_cuda generic filters as CUDA filters: kept on the GPU after NVDEC, else uploaded as nv12", () => {
+    const gpu = chain((g) => input(g, "cuda"), [vk("yadif_cuda")]);
+    expect(gpu.args).toContain("-hwaccel_output_format");
+    expect(gpu.fc).toBe("[0:v]yadif_cuda,hwdownload,format=nv12[v]");
+    // bilateral_cuda crashes on uploaded yuv420p: upload what NVDEC would hand out
+    expect(chain((g) => input(g), [vk("bilateral_cuda")]).fc).toBe("[0:v]format=nv12,hwupload_cuda,bilateral_cuda,hwdownload,format=nv12[v]");
+    expect(chain((g) => input(g, "", {}, withVideo("yuv420p10le")), [vk("thumbnail_cuda")], encoder("video", "libx265")).fc).toBe(
+      "[0:v]format=p010le,hwupload_cuda,thumbnail_cuda,hwdownload,format=p010le[v]",
+    );
+    // chromakey adds alpha
+    expect(chain((g) => input(g, "cuda"), [vk("chromakey_cuda")], encoder("video", "libx265")).fc).toBe("[0:v]chromakey_cuda,hwdownload,format=yuva420p[v]");
+  });
+
+  it("feeds Vulkan encoders Vulkan frames: from the decoder, or uploaded in the encoder's pixel format", () => {
+    const direct = chain((g) => input(g, "vulkan"), [], encoder("video", "h264_vulkan"));
+    expect(direct.line).toBe("-hwaccel vulkan -hwaccel_output_format vulkan -i in.mkv -map 0:v -c:v:0 h264_vulkan -qp:v:0 23 -rc_mode:v:0 cqp o.mkv");
+    const base = encoder("video", "hevc_vulkan");
+    const up = chain((g) => input(g), [], { ...base, params: { ...base.params, pix_fmt: "nv12" } });
+    expect(up.line).toBe("-init_hw_device vulkan=vk -filter_hw_device vk -i in.mkv -filter_complex [0:v]format=nv12,hwupload[v] -map [v] -c:v:0 hevc_vulkan -qp:v:0 26 -rc_mode:v:0 cqp o.mkv");
+  });
+
+  it("moves frames between CUDA and Vulkan through system memory, and gives nvenc no Vulkan frames", () => {
+    const mixed = chain((g) => input(g, "cuda"), [newFilterData("scale_cuda"), newFilterData("nlmeans_vulkan")], encoder("video", "hevc_nvenc"));
+    expect(mixed.args).toContain("-hwaccel_output_format");
+    expect(mixed.fc).toBe("[0:v]scale_cuda=1920:-2,hwdownload,format=nv12,hwupload,nlmeans_vulkan,hwdownload,format=nv12[v]");
+    const diags = validate(mixed.g.graph, serialize(mixed.g.graph), negotiate(mixed.g.graph));
+    expect(diags.map((d) => d.message)).toContain("Frames are copied from CUDA to Vulkan memory here, through system memory (hwdownload, then hwupload).");
+    const nvenc = chain((g) => input(g, "vulkan"), [], encoder("video", "hevc_nvenc"));
+    expect(nvenc.args).not.toContain("-hwaccel_output_format");
+    expect(nvenc.fc).toBeUndefined();
+  });
+
+  it("uploads into a later input of a Vulkan filter in the first input's format", () => {
+    const g = new G();
+    const a = input(g, "vulkan");
+    const b = input(g);
+    const ov = g.add(newGenericFilterData({ name: "overlay_vulkan", io: "VV->V", description: "" }));
+    const e = g.add(encoder("video", "libx264"));
+    const mux = g.add(newMuxerData("o.mkv"));
+    g.link(a, "f0", ov, "in0");
+    g.link(b, "f0", ov, "in1");
+    g.link(ov, "out0", e, "in");
+    g.toMux(e, "out", mux);
+    const args = serialize(g.graph).args;
+    expect(args[args.indexOf("-filter_complex") + 1]).toBe("[1:v]format=nv12,hwupload[t0];[0:v][t0]overlay_vulkan,hwdownload,format=nv12[v]");
+  });
+
+  it("writes the Vulkan encoder presets' rate control and checks their bit depth", () => {
+    const enc = (codec: string, params: Record<string, string | number>) => {
+      const base = encoder("video", codec);
+      return { ...base, params: { ...base.params, ...params } };
+    };
+    expect(chain((g) => input(g), [], enc("av1_vulkan", { vk_rc: "vbr", b: "6M", maxrate: "9M", quality: 3, g: "120" })).line).toContain(
+      "-c:v:0 av1_vulkan -b:v:0 6M -maxrate:v:0 9M -quality:v:0 3 -g:v:0 120 -rc_mode:v:0 vbr",
+    );
+    const ten = chain((g) => input(g, "vulkan", {}, withVideo("yuv420p10le")), [], enc("h264_vulkan", {}));
+    const msgs = (c: typeof ten) => validate(c.g.graph, serialize(c.g.graph), negotiate(c.g.graph)).map((d) => d.message);
+    expect(msgs(ten)).toContain("H.264 (Vulkan) encodes 8-bit only, but gets p010le.");
+    const main10 = chain((g) => input(g, "vulkan"), [], enc("hevc_vulkan", { profile: "main10" }));
+    const d = validate(main10.g.graph, serialize(main10.g.graph), negotiate(main10.g.graph)).find((x) => /needs a 10-bit/.test(x.message));
+    expect(d?.fix?.label).toBe("Use p010le");
+  });
+
+  it("negotiates Vulkan frames with their software format", () => {
+    const { g } = chain((g) => input(g, "vulkan", {}, withVideo("yuv420p10le")), [fruc]);
+    const f = g.nodes.find((n) => n.data.kind === "filter")!;
+    expect(negotiate(g.graph).padFormat(f.id, "out")).toMatchObject({ pix_fmt: "p010le", fps: 60, hw: "vulkan" });
   });
 });
 
