@@ -17,20 +17,22 @@
   --media-attachment: #9b8ac4;
   --media-any: #b9c0cc;
   --media-neutral: #6b7280;
-  /* encoder parameters: darker shades of their media colour */
-  --params-video: #b8952a;
-  --params-audio: #b33a33;
-  --params-subtitle: #2f68a8;
+  /* encoder parameters: darker, less saturated shades of their media colour */
+  --params-video: hsl(from var(--media-video) h calc(s * 0.78) calc(l - 15));
+  --params-audio: hsl(from var(--media-audio) h calc(s * 0.78) calc(l - 15));
+  --params-subtitle: hsl(from var(--media-subtitle) h calc(s * 0.78) calc(l - 15));
 
   /* Inspector settings that differ from the default, and the panels holding them */
   --changed: #6fd3a3;
-  /* GPU APIs (palette and node badges, device chips): NVIDIA green, Vulkan violet (red is audio) */
-  --cuda: #b6e07a;
-  --cuda-bg: rgba(118, 185, 0, 0.14);
-  --cuda-border: #4f7d2f;
-  --vulkan: #c9a8ff;
-  --vulkan-bg: rgba(150, 100, 255, 0.16);
-  --vulkan-border: #6b4fa8;
+  /* GPU APIs (palette and node badges, device chips): brand colours; text, fill and border derive from them */
+  --cuda: hsl(86, 74%, 41%);
+  --cuda-text: hsl(from var(--cuda) h s calc(l + 22));
+  --cuda-bg: hsl(from var(--cuda) h s l / 0.16);
+  --cuda-border: hsl(from var(--cuda) h s calc(l - 8));
+  --vulkan: hsl(351, 77%, 38%);
+  --vulkan-text: hsl(from var(--vulkan) h s calc(l + 34));
+  --vulkan-bg: hsl(from var(--vulkan) h s l / 0.2);
+  --vulkan-border: hsl(from var(--vulkan) h s calc(l + 4));
 
   color-scheme: dark;
   font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -134,8 +136,8 @@ body.resizing-h { cursor: row-resize; }
 .palette-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .api-badge {
   flex: none; font-size: 9px; font-weight: 600; letter-spacing: 0.03em; line-height: 1; padding: 2px 4px; border-radius: 3px; border: 1px solid;
-  &.cuda { color: var(--cuda); background: var(--cuda-bg); border-color: var(--cuda-border); }
-  &.vulkan { color: var(--vulkan); background: var(--vulkan-bg); border-color: var(--vulkan-border); }
+  &.cuda { color: var(--cuda-text); background: var(--cuda-bg); border-color: var(--cuda-border); }
+  &.vulkan { color: var(--vulkan-text); background: var(--vulkan-bg); border-color: var(--vulkan-border); }
 }
 .palette-group {
   margin: 0 -8px;
@@ -609,14 +611,14 @@ button.copy {
 }
 .device-chip {
   font-size: 11.5px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-2); white-space: nowrap;
-  &.gpu { border-color: var(--cuda-border); background: var(--cuda-bg); color: var(--cuda); }
-  &.vulkan { border-color: var(--vulkan-border); background: var(--vulkan-bg); color: var(--vulkan); }
+  &.gpu { border-color: var(--cuda-border); background: var(--cuda-bg); color: var(--cuda-text); }
+  &.vulkan { border-color: var(--vulkan-border); background: var(--vulkan-bg); color: var(--vulkan-text); }
   &.hw { border-color: #5a6b8a; color: #b9c8e6; }
 }
 .device-tag {
   margin-left: auto; flex: none; font-size: 10.5px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap;
-  &.gpu { border-color: var(--cuda-border); color: var(--cuda); }
-  &.vulkan { border-color: var(--vulkan-border); color: var(--vulkan); }
+  &.gpu { border-color: var(--cuda-border); color: var(--cuda-text); }
+  &.vulkan { border-color: var(--vulkan-border); color: var(--vulkan-text); }
   &.hw { color: #b9c8e6; }
 }
 
