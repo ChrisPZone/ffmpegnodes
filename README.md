@@ -144,7 +144,7 @@ Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single f
 
 - Node 20+ and pnpm.
 - Rust (https://rustup.rs). On Windows you also need the MSVC build tools and WebView2; see https://tauri.app/start/prerequisites/.
-- `ffmpeg` and `ffprobe`: Set their paths in the app's ⚙ Settings. NVENC and CUDA features need an NVIDIA GPU and an ffmpeg build that includes them. Tip: Use static builds!
+- `ffmpeg` and `ffprobe`: Set their paths in the app's ⚙ Settings. NVENC and CUDA features need an NVIDIA GPU and an ffmpeg build that includes them. Vulkan features need an ffmpeg built with Vulkan and a GPU driver with Vulkan support; the Vulkan encoders also need Vulkan Video encoding in the driver, and AV1 needs a GPU that encodes it (NVIDIA RTX 40 or newer). Tip: Use static builds!
 
 ## Run
 
