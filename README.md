@@ -5,9 +5,9 @@
 
 # ffmpegnodes
 
-**A desktop node editor for ffmpeg!**
+**Build ffmpeg commands as node graphs!**
 
-Wire up inputs, filters, encoders and outputs, and ffmpegnodes builds a single ffmpeg command from the graph, checks it for problems, and runs it with live progress.
+Wire up inputs, filters, encoders and outputs, or paste an ffmpeg command to edit it visually. ffmpegnodes builds a single ffmpeg command from the graph, checks it for problems, previews frames anywhere in it, and runs it with live progress: on one file or a whole batch, on the CPU or the GPU.
 
 - Multiple inputs and outputs, stream copy, per-stream language, title and disposition
 - Stream Selectors: pick streams by rule (language, channels, forced/SDH …), so one graph works for many source files; one selector can pick several streams and repeat its chain for each
