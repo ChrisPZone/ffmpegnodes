@@ -13,6 +13,7 @@ import { WizardDialog } from "../wizard/WizardDialog";
 import { ImportCommandDialog } from "./ImportCommandDialog";
 import { RELEASES_URL } from "../ipc/updater";
 import { checkUpdates, installUpdate, useUpdates } from "./updates";
+import { answerStarPrompt, REPO_URL, useStarPrompt } from "./starPrompt";
 
 /** Asks before the graph on the canvas is replaced; true when it is empty or the user agrees. */
 export async function confirmDiscard(): Promise<boolean> {
@@ -43,6 +44,8 @@ export function Toolbar() {
   const [importOpen, setImportOpen] = useState(false);
   const updates = useUpdates();
   const showUpdate = !missing && !settingsOpen && updates.update && updates.dismissed !== updates.update.version && updates.status !== "latest" && updates.status !== "checking";
+  const starPrompt = useStarPrompt((s) => s.show);
+  const showStar = starPrompt && !missing && !settingsOpen && !showUpdate;
 
   const saveAs = async () => {
     const st = useGraph.getState();
@@ -178,6 +181,22 @@ export function Toolbar() {
             <UpdateActions />
           </div>
         )}
+        {showStar && (
+          <div className="update-notice" role="status">
+            <button className="close" onClick={() => answerStarPrompt(false)} title="Hide" aria-label="Hide">×</button>
+            <b>Enjoying ffmpegnodes?</b>
+            <span>A star on GitHub helps others find it.</span>
+            <button
+              className="primary"
+              onClick={() => {
+                answerStarPrompt(true);
+                void ipc.openExternal(REPO_URL);
+              }}
+            >
+              ★ Star on GitHub
+            </button>
+          </div>
+        )}
       </span>
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
       {importOpen && <ImportCommandDialog onClose={() => setImportOpen(false)} />}
@@ -297,6 +316,13 @@ function UpdateSection() {
         <span className="spacer" />
         <button className="small" onClick={() => void checkUpdates()} disabled={status === "checking" || status === "installing"}>
           Check for updates
+        </button>
+      </div>
+      <div className="row">
+        <span className="muted small">Like it? A star on GitHub helps others find it.</span>
+        <span className="spacer" />
+        <button className="small" onClick={() => void ipc.openExternal(REPO_URL)}>
+          ★ Star on GitHub
         </button>
       </div>
       {(update || status === "error") && <UpdateActions />}

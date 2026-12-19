@@ -16,6 +16,7 @@ import { usePanelSizes } from "./ui/panelSizes";
 import { Splitter } from "./ui/Splitter";
 import { Toolbar } from "./ui/Toolbar";
 import { startUpdateCheck } from "./ui/updates";
+import { startStarPrompt } from "./ui/starPrompt";
 import { startUndo } from "./ui/undo";
 import { emptyHistory } from "./store/history";
 
@@ -30,6 +31,7 @@ export function initApp() {
   startUndo();
   installCloseGuard();
   startUpdateCheck();
+  void startStarPrompt();
 }
 
 function starterGraph() {
