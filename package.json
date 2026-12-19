@@ -12,6 +12,8 @@
     "typecheck": "tsc --noEmit",
     "gen:docs": "node scripts/gen-docs.ts",
     "release:prep": "node scripts/release-prep.mjs",
+    "clean:build": "node scripts/clean-build.mjs",
+    "pretauri": "node scripts/clean-build.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

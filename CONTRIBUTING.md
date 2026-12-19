@@ -20,6 +20,8 @@ pnpm dev            # UI only in a browser, with ffmpeg/ffprobe mocked
 
 `pnpm tauri build` signs the update packages, so it needs the updater key in `TAURI_SIGNING_PRIVATE_KEY`. Without it, build with `pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'`.
 
+Cargo never deletes old build folders, so `src-tauri/target` keeps growing (tens of GB). Every `pnpm tauri …` therefore first deletes the app's build output that no build has written for 7 days; dependencies are kept. Run it by hand with `pnpm clean:build` (`-- --days N`, `-- --dry-run`).
+
 ## Before you open a pull request
 
 ```bash
