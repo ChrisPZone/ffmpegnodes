@@ -146,10 +146,11 @@ export const mockBackend = {
     mockFrameCancels.get(key)?.();
     mockFrameCancels.delete(key);
   },
-  async letterbox(height: number) {
+  async letterbox(width: number, height: number) {
     await new Promise((r) => setTimeout(r, 600));
     const bar = Math.round((height * 0.13) / 2) * 2; // 1080 → 140
-    return { top: bar, bottom: bar, height, usable: 8, sampled: 9, warning: null };
+    const side = Math.round((width * 0.05) / 2) * 2; // 1920 → 96
+    return { top: bar, bottom: bar, left: side, right: side, width, height, usable: 8, sampled: 9, warning: null };
   },
   async filterHelp(name: string) {
     await new Promise((r) => setTimeout(r, 150));

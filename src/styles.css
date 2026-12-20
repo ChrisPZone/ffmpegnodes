@@ -344,6 +344,11 @@ body.resizing-h { cursor: row-resize; }
   & input[type="range"] { flex: 1; padding: 0; min-width: 0; }
   & input[type="number"] { width: 70px; }
 }
+/* Remove letterbox: a side's on/off and its bar size */
+.lb-side {
+  display: flex; gap: 6px; align-items: center;
+  & input[type="number"] { width: 70px; }
+}
 .kv { display: grid; gap: 4px; }
 .kv-row {
   display: grid; grid-template-columns: 1fr 1fr auto; gap: 4px;

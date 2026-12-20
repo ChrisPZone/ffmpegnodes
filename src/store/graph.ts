@@ -2,10 +2,10 @@ import { addEdge, type Connection, type Edge, type EdgeChangeset, type Node, typ
 import { create } from "zustand";
 import * as ipc from "../ipc/ffmpeg";
 import type { Settings } from "../ipc/ffmpeg";
-import { PROJECT_VERSION, type Capabilities, type FilterNodeData, type GNode, type GpuInfo, type Graph, type InputNodeData, type NodeData, type ProjectFile, type QuickFix } from "../model/types";
+import { PROJECT_VERSION, type Capabilities, type FilterNodeData, type GNode, type GpuInfo, type Graph, type InputNodeData, type NodeData, type ParamValues, type ProjectFile, type QuickFix } from "../model/types";
 import { findPad, newEncoderParamsData, newInputData, newSelectorData, normalizeMuxerSlots, PARAMS_PAD } from "../nodes/defs";
 import { parseFilterHelp, type FilterHelp } from "../nodes/defs/generic";
-import { letterboxOptions, letterboxSource } from "../model/letterbox";
+import { detectedParams, detectedState, letterboxOptions, letterboxSource } from "../model/letterbox";
 import { detectSequence, inputDemuxArgs, isImageFile, isSequencePattern, sequenceFromPattern, splitPath, type SequenceInfo } from "../model/sequence";
 import { checkConnection } from "../validation/connections";
 import { duplicateNodes } from "./duplicate";
@@ -478,7 +478,7 @@ export const useGraph = create<State>((set, get) => {
     detectLetterbox: async (id) => {
       const node = get().nodes.find((n) => n.id === id);
       if (node?.data.kind !== "filter" || node.data.letterbox?.running) return;
-      const setState = (st: FilterNodeData["letterbox"], params?: Record<string, number>) =>
+      const setState = (st: FilterNodeData["letterbox"], params?: ParamValues) =>
         get().updateData(id, (d) => (d.kind === "filter" ? { ...d, letterbox: st, params: params ? { ...d.params, ...params } : d.params } : d), { history: false });
       const src = letterboxSource({ nodes: get().nodes as GNode[], edges: get().edges }, id);
       const path = src?.input.data.path.trim() ?? "";
@@ -492,7 +492,7 @@ export const useGraph = create<State>((set, get) => {
       setState({ ...node.data.letterbox, running: true, error: undefined });
       try {
         const r = await ipc.detectLetterbox({ path, inputArgs: inputDemuxArgs(src.input.data.options, path), duration, width, height, options: letterboxOptions(node.data.params) }, get().settings);
-        setState({ path, height: r.height, usable: r.usable, sampled: r.sampled, warning: r.warning ?? undefined }, { top: r.top, bottom: r.bottom });
+        setState(detectedState(path, r), detectedParams(node.data.params, r));
       } catch (e) {
         setState({ error: String(e) });
       }

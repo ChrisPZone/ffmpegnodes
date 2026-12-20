@@ -199,8 +199,9 @@ export interface GenericFilterSpec {
 export interface LetterboxState {
   running?: boolean;
   error?: string;
-  /** Input file and frame height the bars were measured on. */
+  /** Input file and frame size the bars were measured on (older projects: height only). */
   path?: string;
+  width?: number;
   height?: number;
   usable?: number;
   sampled?: number;
@@ -210,6 +211,9 @@ export interface LetterboxState {
 export interface LetterboxResult {
   top: number;
   bottom: number;
+  left: number;
+  right: number;
+  width: number;
   height: number;
   usable: number;
   sampled: number;

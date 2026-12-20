@@ -87,7 +87,7 @@ export async function detectLetterbox(
   req: { path: string; inputArgs: string[]; duration: number; width: number; height: number; options: LetterboxOptions },
   s: Settings,
 ): Promise<LetterboxResult> {
-  if (!isTauri()) return mockBackend.letterbox(req.height);
+  if (!isTauri()) return mockBackend.letterbox(req.width, req.height);
   return invoke<LetterboxResult>("detect_letterbox", { ffmpegPath: opt(s.ffmpegPath), ...req });
 }
 

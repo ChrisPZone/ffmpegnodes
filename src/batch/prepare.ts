@@ -2,7 +2,7 @@
 // list and does the per-file work the editor otherwise does through the Inspector and canvas:
 // image sequence scan, EXR layer, ffprobe, letterbox detection. Pure apart from the injected IPC.
 import { autoExrLayer, exrLayers, type ExrHeader } from "../model/exr";
-import { LETTERBOX_ID, letterboxOptions, letterboxSource } from "../model/letterbox";
+import { detectedParams, detectedState, hasBars, LETTERBOX_ID, letterboxOptions, letterboxSource } from "../model/letterbox";
 import { extOf, frameFile, inputDemuxArgs, isImageFile, isSequencePattern, sequenceFromPattern, splitPath } from "../model/sequence";
 import type { Capabilities, Diagnostic, FilterNodeData, GNode, GpuInfo, Graph, InputNodeData, LetterboxOptions, LetterboxResult, ProbeResult } from "../model/types";
 import { parseInputPad } from "../nodes/defs";
@@ -86,7 +86,7 @@ export async function prepareItem(template: Graph, inputId: string, path: string
       const d = n.data as FilterNodeData;
       const src = letterboxSource(g, n.id);
       if (src?.input.id !== inputId) continue;
-      const typed = !d.letterbox?.path && (Number(d.params.top) || Number(d.params.bottom));
+      const typed = !d.letterbox?.path && hasBars(d.params);
       if (typed) continue;
       const width = src.stream?.width ?? 0;
       const height = src.stream?.height ?? 0;
@@ -96,8 +96,8 @@ export async function prepareItem(template: Graph, inputId: string, path: string
         const r = await ipc.detectLetterbox({ path, inputArgs: inputDemuxArgs(options, path), duration, width, height, options: letterboxOptions(d.params) });
         g = withData(g, n.id, (x) => ({
           ...(x as FilterNodeData),
-          params: { ...(x as FilterNodeData).params, top: r.top, bottom: r.bottom },
-          letterbox: { path, height: r.height, usable: r.usable, sampled: r.sampled, warning: r.warning ?? undefined },
+          params: { ...(x as FilterNodeData).params, ...detectedParams(d.params, r) },
+          letterbox: detectedState(path, r),
         }));
       } catch (e) {
         g = withData(g, n.id, (x) => ({ ...(x as FilterNodeData), letterbox: { error: String(e) } }));

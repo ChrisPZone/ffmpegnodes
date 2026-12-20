@@ -79,7 +79,7 @@ export function validate(graph: Graph, ser: SerializeResult, neg: Negotiation, c
     if (d.kind === "filter" && d.defId === LETTERBOX_ID) {
       const e = g.edges.find((x) => x.target === n.id);
       const f = e ? neg.padFormat(e.source, e.sourceHandle ?? "") : undefined;
-      out.push(...letterboxDiagnostics(g, n as GNode<typeof d>, f?.media === "video" ? f.height : undefined));
+      out.push(...letterboxDiagnostics(g, n as GNode<typeof d>, f?.media === "video" ? f : undefined));
     }
     if (d.kind === "filter" && d.generic?.error) {
       out.push({ severity: "warning", nodeId: n.id, message: `Could not read the options of "${d.generic.name}" (${d.generic.error}). Only "Extra options" can be set.` });

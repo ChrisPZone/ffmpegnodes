@@ -155,6 +155,7 @@ describe("palette search", () => {
     expect(labels("deinterlace")[0]).toBe("filter:bwdif");
     expect(labels("letterbox").slice(0, 2).sort()).toEqual(["filter:letterbox", "filter:pad"]);
     expect(labels("black bars")[0]).toBe("filter:letterbox");
+    expect(labels("pillarbox")).toContain("filter:letterbox");
     expect(labels("speed")).toEqual(expect.arrayContaining(["filter:speed", "filter:atempo"]));
     expect(labels("fade")).toEqual(expect.arrayContaining(["filter:fade", "filter:afade"]));
   });

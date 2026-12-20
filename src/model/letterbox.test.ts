@@ -3,8 +3,8 @@ import { newFilterData, newInputData } from "../nodes/defs";
 import { FILTERS_BY_ID } from "../nodes/defs/filters";
 import { filterText } from "../serializer/filtergraph";
 import { negotiate } from "../validation/negotiate";
-import { letterboxAutoDetectPath, letterboxDiagnostics, letterboxOptions, letterboxSource } from "./letterbox";
-import type { FilterNodeData, GEdge, GNode, InputNodeData, ProbeResult } from "./types";
+import { detectedParams, letterboxAutoDetectPath, letterboxDiagnostics, letterboxOptions, letterboxSource } from "./letterbox";
+import type { FilterNodeData, GEdge, GNode, InputNodeData, ParamValues, ProbeResult } from "./types";
 import { encoder, pushNode } from "../test/fixtures";
 
 const def = FILTERS_BY_ID.letterbox;
@@ -13,7 +13,7 @@ const PROBE: ProbeResult = {
   streams: [{ index: 0, codec_type: "video", codec_name: "h264", width: 1920, height: 1080, pix_fmt: "yuv420p", avg_frame_rate: "25/1" }],
 };
 
-function graph(params: Record<string, number> = {}, extra?: Partial<FilterNodeData>, scaleFirst = false) {
+function graph(params: ParamValues = {}, extra?: Partial<FilterNodeData>, scaleFirst = false) {
   const nodes: GNode[] = [{ id: "in", position: { x: 0, y: 0 }, data: { ...newInputData("C:/v/movie.mkv"), probe: PROBE } }];
   const edges: GEdge[] = [];
   let from = "in";
@@ -34,7 +34,7 @@ const diags = (g: ReturnType<typeof graph>) => {
   const neg = negotiate(g);
   const e = g.edges.find((x) => x.target === "lb")!;
   const f = neg.padFormat(e.source, e.sourceHandle ?? "");
-  return letterboxDiagnostics(g, g.nodes.find((n) => n.id === "lb") as GNode<FilterNodeData>, f?.media === "video" ? f.height : undefined);
+  return letterboxDiagnostics(g, g.nodes.find((n) => n.id === "lb") as GNode<FilterNodeData>, f?.media === "video" ? f : undefined);
 };
 
 describe("Remove letterbox node", () => {
@@ -43,6 +43,19 @@ describe("Remove letterbox node", () => {
     expect(filterText(def, { top: 0, bottom: 0 })).toBe("crop=iw:ih:0:0");
     // detection settings never reach the command
     expect(filterText(def, { top: 2, bottom: 2, samples: 20, blackLevel: 16 })).toBe("crop=iw:ih-4:0:2");
+  });
+
+  it("crops the side bars, and only the sides that are on", () => {
+    expect(filterText(def, { top: 100, bottom: 110, left: 40, right: 42 })).toBe("crop=iw-82:ih-210:40:100");
+    expect(filterText(def, { left: 240, right: 240 })).toBe("crop=iw-480:ih:240:0");
+    expect(filterText(def, { top: 100, bottom: 100, left: 40, right: 40, useLeft: false, useBottom: false })).toBe("crop=iw-40:ih-100:0:100");
+    expect(negotiate(graph({ top: 100, bottom: 100, left: 240, right: 240, useTop: false })).padFormat("lb", "out")).toMatchObject({ width: 1440, height: 980 });
+  });
+
+  it("takes detected bars only for the sides that are on", () => {
+    const r = { top: 140, bottom: 138, left: 96, right: 94, width: 1920, height: 1080, usable: 9, sampled: 9 };
+    expect(detectedParams({ useLeft: false, left: 12 }, r)).toEqual({ top: 140, bottom: 138, right: 94 });
+    expect(detectedParams({}, r)).toEqual({ top: 140, bottom: 138, left: 96, right: 94 });
   });
 
   it("negotiates the cropped height", () => {
@@ -72,6 +85,11 @@ describe("Remove letterbox node", () => {
     expect(diags(graph({ top: 140, bottom: 140 }, ok, true))[0].message).toMatch(/1080-line frames, but this node receives 720/);
     expect(diags(graph({ top: 600, bottom: 600 }, ok)).some((d) => d.severity === "error")).toBe(true);
     expect(diags(graph({ top: 141, bottom: 140 }, ok))[0].message).toMatch(/even/);
+    expect(diags(graph({ left: 1000, right: 1000 }, ok)).find((d) => d.severity === "error")?.message).toMatch(/Left \+ right/);
+    expect(diags(graph({ left: 1000, right: 1000, useRight: false }, ok))).toEqual([]);
+    expect(diags(graph({ left: 1, right: 0 }, ok))[0].message).toMatch(/even/);
+    const sized = { letterbox: { ...ok.letterbox, width: 1920 } };
+    expect(diags(graph({ left: 240, right: 240 }, sized, true))[0].message).toMatch(/1920×1080 frames, but this node receives 1280×720/);
   });
 });
 
@@ -86,6 +104,9 @@ describe("Remove letterbox: automatic detection", () => {
   it("detects once when first connected to a probed stream", () => {
     expect(auto(graph())).toBe("C:/v/movie.mkv");
     expect(auto(graph({ top: 140, bottom: 140 }))).toBe("");
+    expect(auto(graph({ left: 240 }))).toBe("");
+    // a value on a side that is off is not a typed-in bar
+    expect(auto(graph({ left: 240, useLeft: false }))).toBe("C:/v/movie.mkv");
     expect(auto(graph({ top: 140, bottom: 140 }, { letterbox: detected }))).toBe("");
   });
 

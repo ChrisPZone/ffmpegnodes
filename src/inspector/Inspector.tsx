@@ -15,7 +15,7 @@ import { DEFAULT_AUTO_NAME, encoderDefaults, findPad, newEncoderParamsData, node
 import { dateSourcePath, outputPath } from "../model/outputName";
 import { writesPartFile } from "../model/partFile";
 import { ENCODERS, encoderParamDocRef, getEncoderSchema, isParamChanged, isParamVisible, withDefaults, type EncoderParamDef } from "../nodes/defs/encoders";
-import { paramDocRef } from "../nodes/defs/filters";
+import { LETTERBOX_SIDES, paramDocRef } from "../nodes/defs/filters";
 import { filterDefOf } from "../nodes/defs/generic";
 import { LETTERBOX_ID } from "../model/letterbox";
 import { scanSequence, useGraph } from "../store/graph";
@@ -448,7 +448,11 @@ function FilterInspector({ id, d }: { id: string; d: FilterNodeData }) {
   const filterHelp = (name: string) => <HelpButton label={`Help for the ${name} filter`}>{() => <FilterHelpContent filter={name} fallback={def.description} />}</HelpButton>;
   const visible = def.params.filter((p) => isParamVisible(p, d.params));
   const changed = (p: (typeof def.params)[number]) => isParamChanged(p, d.params[p.name]);
-  if (d.defId === LETTERBOX_ID) return <LetterboxInspector id={id} d={d} fields={visible.map(field)} settingsChanged={visible.slice(2).some(changed)} />;
+  if (d.defId === LETTERBOX_ID) {
+    const sides = new Set<string>(LETTERBOX_SIDES.flatMap(([side, use]) => [side, use]));
+    const settings = visible.filter((p) => !sides.has(p.name));
+    return <LetterboxInspector id={id} d={d} fields={settings.map(field)} settingsChanged={settings.some(changed)} />;
+  }
   if (!d.generic) {
     return (
       <Section title={`${def.ffName} options`} help={filterHelp(def.ffName)} changed={visible.some(changed)}>
@@ -489,12 +493,15 @@ function FilterInspector({ id, d }: { id: string; d: FilterNodeData }) {
 
 function LetterboxInspector({ id, d, fields, settingsChanged }: { id: string; d: FilterNodeData; fields: ReactNode[]; settingsChanged: boolean }) {
   const detect = useGraph((s) => s.detectLetterbox);
+  const update = useUpdate<FilterNodeData>(id);
   const st = d.letterbox;
   const base = (p: string) => p.split(/[\\/]/).pop() ?? p;
+  const set = (values: ParamValues) => update({ params: { ...d.params, ...values } });
+  const measured = st?.width ? `${st.width}×${st.height}` : `${st?.height}-line`;
   return (
     <>
       <Section title="Black bars">
-        <p className="muted small">Grabs frames spread over the Input file, finds the rows with picture, and crops the black bars above and below.</p>
+        <p className="muted small">Grabs frames spread over the Input file, finds where the picture is, and crops the black bars on the ticked sides.</p>
         <div className="row">
           <button
             onClick={() => {
@@ -508,14 +515,33 @@ function LetterboxInspector({ id, d, fields, settingsChanged }: { id: string; d:
         </div>
         {st?.path && !st.running && (
           <p className="muted small">
-            {base(st.path)}: {st.usable} of {st.sampled} frames usable, measured on {st.height}-line frames.
+            {base(st.path)}: {st.usable} of {st.sampled} frames usable, measured on {measured} frames.
           </p>
         )}
         {st?.warning && <p className="warning-text small">{st.warning}</p>}
         {st?.error && <p className="error-text small">{st.error}</p>}
-        {fields.slice(0, 2)}
+        {LETTERBOX_SIDES.map(([side, use, label]) => {
+          const on = d.params[use] !== false;
+          const value = Number(d.params[side]) || 0;
+          return (
+            <Field key={side} label={`${label} (px)`} changed={!on || value !== 0}>
+              <span className="lb-side" title={`Detect and crop the ${side} bar`}>
+                <input type="checkbox" aria-label={`Crop ${side}`} checked={on} onChange={(e) => set({ [use]: e.target.checked })} />
+                <input
+                  type="number"
+                  min={0}
+                  step={2}
+                  aria-label={`${label} bar in pixels`}
+                  disabled={!on}
+                  value={String(value)}
+                  onChange={(e) => e.target.value !== "" && set({ [side]: Math.max(0, Math.round(Number(e.target.value))) })}
+                />
+              </span>
+            </Field>
+          );
+        })}
       </Section>
-      <Section title="Detection settings" collapsed changed={settingsChanged}>{fields.slice(2)}</Section>
+      <Section title="Detection settings" collapsed changed={settingsChanged}>{fields}</Section>
     </>
   );
 }

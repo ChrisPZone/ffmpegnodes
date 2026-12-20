@@ -26,6 +26,22 @@ export function paramDocRef(def: Pick<FilterDef, "ffName">, p: FilterParamDef): 
   return p.ui ? undefined : { filter: def.ffName, option: p.name };
 }
 
+/** Remove letterbox: each side's value param, its on/off param and label. */
+export const LETTERBOX_SIDES = [
+  ["top", "useTop", "Top"],
+  ["bottom", "useBottom", "Bottom"],
+  ["left", "useLeft", "Left"],
+  ["right", "useRight", "Right"],
+] as const;
+export type LetterboxSide = (typeof LETTERBOX_SIDES)[number][0];
+
+/** Remove letterbox: the bars that are cropped (0 for sides that are off). */
+export function letterboxBars(p: ParamValues): Record<LetterboxSide, number> {
+  const out = { top: 0, bottom: 0, left: 0, right: 0 };
+  for (const [side, use] of LETTERBOX_SIDES) if (p[use] !== false) out[side] = Math.max(0, Math.round(Number(p[side]) || 0));
+  return out;
+}
+
 export type FilterCategory =
   | "Geometry"
   | "Time"
@@ -200,29 +216,34 @@ export const FILTERS: FilterDef[] = [
     label: "Remove letterbox",
     media: "video",
     category: "Geometry",
-    keywords: ["letterbox", "black bars", "autocrop", "cropdetect", "detect", "crop"],
-    description: "Detects black bars at the top and bottom (from frames spread over the file) and crops them away.",
+    keywords: ["letterbox", "pillarbox", "black bars", "autocrop", "cropdetect", "detect", "crop"],
+    description: "Detects black bars at the top, bottom, left and right (from frames spread over the file) and crops them away.",
     params: [
-      { name: "top", label: "Top bar (px)", type: "int", default: 0, min: 0, face: true, doc: false },
-      { name: "bottom", label: "Bottom bar (px)", type: "int", default: 0, min: 0, face: true, doc: false },
+      ...LETTERBOX_SIDES.flatMap(([side, use, label]): FilterParamDef[] => [
+        { name: use, label, type: "bool", default: true, ui: true, description: `Detect and crop the ${side} bar.` },
+        { name: side, label: `${label} bar (px)`, type: "int", default: 0, min: 0, face: true, doc: false, visibleIf: (v) => v[use] !== false },
+      ]),
       { name: "samples", label: "Frames to sample", type: "int", default: 9, min: 1, max: 50, ui: true, description: "Detection: how many frames to grab." },
       { name: "startPct", label: "From (%)", type: "float", default: 10, min: 0, max: 100, step: 1, ui: true, description: "Detection: skip intros and logos before this point." },
       { name: "endPct", label: "To (%)", type: "float", default: 90, min: 0, max: 100, step: 1, ui: true, description: "Detection: skip credits after this point." },
       { name: "blackLevel", label: "Black level", type: "int", default: 10, min: 0, max: 255, ui: true, description: "Detection: gray value (0–255) up to which a pixel counts as black." },
-      { name: "rowContentPct", label: "Row content (%)", type: "float", default: 5, min: 0, max: 100, step: 0.5, ui: true, description: "Detection: a row is picture when more than this share of its pixels is brighter than the black level." },
+      { name: "rowContentPct", label: "Row content (%)", type: "float", default: 5, min: 0, max: 100, step: 0.5, ui: true, description: "Detection: a row (or column) is picture when more than this share of its pixels is brighter than the black level." },
       { name: "darkMean", label: "Dark frame mean", type: "float", default: 30, min: 0, max: 255, step: 1, ui: true, description: "Detection: frames whose picture is darker than this on average (fades, night scenes) are skipped." },
     ],
     inputs: () => [vIn()],
     outputs: () => [vOut()],
     build: (p) => {
-      const top = Math.max(0, Math.round(Number(p.top) || 0));
-      const total = top + Math.max(0, Math.round(Number(p.bottom) || 0));
-      return `crop=iw:${total ? `ih-${total}` : "ih"}:0:${top}`;
+      const b = letterboxBars(p);
+      const dw = b.left + b.right;
+      const dh = b.top + b.bottom;
+      return `crop=${dw ? `iw-${dw}` : "iw"}:${dh ? `ih-${dh}` : "ih"}:${b.left}:${b.top}`;
     },
     transform: ([i], p) => {
       const f = asVideo(i);
-      const h = f.height === undefined ? undefined : f.height - (Number(p.top) || 0) - (Number(p.bottom) || 0);
-      return [{ ...f, height: h }];
+      const b = letterboxBars(p);
+      const w = f.width === undefined ? undefined : f.width - b.left - b.right;
+      const h = f.height === undefined ? undefined : f.height - b.top - b.bottom;
+      return [{ ...f, width: w, height: h }];
     },
   },
   {

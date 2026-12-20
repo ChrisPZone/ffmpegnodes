@@ -1,8 +1,9 @@
 // Helpers for the "Remove letterbox" node: where its frames come from, the detection
 // options from its params, and its diagnostics.
 import { parseInputPad } from "../nodes/defs";
+import { LETTERBOX_SIDES, letterboxBars } from "../nodes/defs/filters";
 import { throughSelector } from "./selectors";
-import type { Diagnostic, FilterNodeData, GNode, Graph, InputNodeData, LetterboxOptions, ParamValues, StreamInfo } from "./types";
+import type { Diagnostic, FilterNodeData, GNode, Graph, InputNodeData, LetterboxOptions, LetterboxResult, LetterboxState, ParamValues, StreamInfo } from "./types";
 
 export const LETTERBOX_ID = "letterbox";
 
@@ -46,11 +47,31 @@ export function letterboxAutoDetectPath(g: Graph, node: GNode<FilterNodeData>): 
   if (!inp || !path || !src?.stream?.height || inp.probing) return "";
   // older projects have no probedPath: their probe belongs to the path
   if (inp.probedPath !== undefined && inp.probedPath !== path) return "";
-  if (!d.letterbox) return n(d.params.top, 0) || n(d.params.bottom, 0) ? "" : path;
+  if (!d.letterbox) return hasBars(d.params) ? "" : path;
   return d.letterbox.path && d.letterbox.path !== path ? path : "";
 }
 
 const n = (v: unknown, d: number) => (Number.isFinite(Number(v)) ? Number(v) : d);
+
+/** Any bar set on a side that is on. */
+export const hasBars = (p: ParamValues) => Object.values(letterboxBars(p)).some((v) => v > 0);
+
+/** A detection's bars as params: only the sides that are on, the others keep their values. */
+export function detectedParams(p: ParamValues, r: LetterboxResult): ParamValues {
+  const out: ParamValues = {};
+  for (const [side, use] of LETTERBOX_SIDES) if (p[use] !== false) out[side] = r[side];
+  return out;
+}
+
+/** The node's state after a detection. */
+export const detectedState = (path: string, r: LetterboxResult): LetterboxState => ({
+  path,
+  width: r.width,
+  height: r.height,
+  usable: r.usable,
+  sampled: r.sampled,
+  warning: r.warning ?? undefined,
+});
 
 export function letterboxOptions(p: ParamValues): LetterboxOptions {
   return {
@@ -65,29 +86,34 @@ export function letterboxOptions(p: ParamValues): LetterboxOptions {
 
 const base = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
-/** Problems of one Remove-letterbox node. `inHeight` is the negotiated height of its input. */
-export function letterboxDiagnostics(g: Graph, node: GNode<FilterNodeData>, inHeight: number | undefined): Diagnostic[] {
+/** Problems of one Remove-letterbox node. `inSize` is the negotiated frame size of its input. */
+export function letterboxDiagnostics(g: Graph, node: GNode<FilterNodeData>, inSize: { width?: number; height?: number } | undefined): Diagnostic[] {
   const out: Diagnostic[] = [];
   const d = node.data;
   const st = d.letterbox;
   const src = letterboxSource(g, node.id);
-  const top = n(d.params.top, 0);
-  const bottom = n(d.params.bottom, 0);
+  const { top, bottom, left, right } = letterboxBars(d.params);
+  const inHeight = inSize?.height;
+  const inWidth = inSize?.width;
   if (st?.error) out.push({ severity: "warning", nodeId: node.id, message: `Letterbox detection failed: ${st.error}` });
-  else if (!st?.path && !st?.running && top === 0 && bottom === 0) {
+  else if (!st?.path && !st?.running && !hasBars(d.params)) {
     out.push({ severity: "info", nodeId: node.id, message: src ? "Bars not detected yet: press Detect." : "Connect a video stream from an Input to detect the bars." });
   }
   if (st?.path && src && src.input.data.path.trim() && st.path !== src.input.data.path.trim()) {
     out.push({ severity: "warning", nodeId: node.id, message: `Bars were detected on ${base(st.path)}, but the Input is now ${base(src.input.data.path)}. Detect again.` });
   }
-  if (st?.height && inHeight && st.height !== inHeight) {
+  const sizeDiffers = (st?.height && inHeight && st.height !== inHeight) || (st?.width && inWidth && st.width !== inWidth);
+  if (sizeDiffers) {
+    const measured = st?.width ? `${st.width}×${st.height}` : `${st?.height}-line`;
+    const received = st?.width && inWidth ? `${inWidth}×${inHeight}` : `${inHeight}`;
     out.push({
       severity: "warning",
       nodeId: node.id,
-      message: `Bars were measured on ${st.height}-line frames, but this node receives ${inHeight}. Put it directly after the Input, or adjust the values.`,
+      message: `Bars were measured on ${measured} frames, but this node receives ${received}. Put it directly after the Input, or adjust the values.`,
     });
   }
   if (inHeight && top + bottom >= inHeight) out.push({ severity: "error", nodeId: node.id, message: `Top + bottom (${top + bottom} px) leave no picture of the ${inHeight}-line frame.` });
-  if (top % 2 || bottom % 2) out.push({ severity: "warning", nodeId: node.id, message: "Odd bar heights: most encoders need even sizes for 4:2:0 video." });
+  if (inWidth && left + right >= inWidth) out.push({ severity: "error", nodeId: node.id, message: `Left + right (${left + right} px) leave no picture of the ${inWidth}-pixel-wide frame.` });
+  if (top % 2 || bottom % 2 || left % 2 || right % 2) out.push({ severity: "warning", nodeId: node.id, message: "Odd bar sizes: most encoders need even sizes for 4:2:0 video." });
   return out;
 }

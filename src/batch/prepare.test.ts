@@ -56,7 +56,7 @@ function fakeIpc(probes: Record<string, ProbeResult>, calls: string[] = []): Pre
     exrChannels: async () => ({ parts: [{ name: null, channels: ["Output.B", "Output.G", "Output.R"] }] }),
     detectLetterbox: async (req) => {
       calls.push(`letterbox ${req.path}`);
-      return { top: 40, bottom: 40, height: req.height, usable: 9, sampled: 9, warning: null };
+      return { top: 40, bottom: 40, left: 0, right: 0, width: req.width, height: req.height, usable: 9, sampled: 9, warning: null };
     },
   };
 }
