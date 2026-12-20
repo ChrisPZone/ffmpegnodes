@@ -35,6 +35,7 @@ const video = (index: number): StreamInfo => ({
   pix_fmt: "yuv420p",
   avg_frame_rate: "30000/1001",
   r_frame_rate: "30000/1001",
+  bit_rate: "8250000",
 });
 const audio = (index: number, lang = "eng"): StreamInfo => ({
   index,
@@ -43,6 +44,7 @@ const audio = (index: number, lang = "eng"): StreamInfo => ({
   sample_rate: "48000",
   channels: 2,
   channel_layout: "stereo",
+  bit_rate: "192000",
   tags: { language: lang },
 });
 

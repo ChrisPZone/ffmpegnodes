@@ -357,10 +357,8 @@ body.resizing-h { cursor: row-resize; }
 .streams {
   width: 100%; border-collapse: collapse; font-size: 11px;
   & td { padding: 2px 4px; border-bottom: 1px solid var(--border); }
+  & td.num { text-align: right; white-space: nowrap; }
 }
-.media-text-video { color: var(--media-video); }
-.media-text-audio { color: var(--media-audio); }
-.media-text-subtitle { color: var(--media-subtitle); }
 .slot {
   border-left: 3px solid var(--media-any); padding: 4px 0 4px 8px; margin: 8px 0;
   &.media-border-video { border-left-color: var(--media-video); }
@@ -450,11 +448,8 @@ body.resizing-h { cursor: row-resize; }
   }
 }
 .wizard-summary {
-  margin: 8px 0 0; padding-left: 18px; max-height: 25vh; overflow-y: auto;
-  & .media-video { color: var(--media-video); }
-  & .media-audio { color: var(--media-audio); }
-  & .media-subtitle { color: var(--media-subtitle); }
-  & li { color: var(--muted); }
+  margin: 8px 0 0; padding: 0; list-style: none; max-height: 25vh; overflow-y: auto;
+  & li { display: flex; align-items: center; gap: 6px; margin: 2px 0; color: var(--muted); }
 }
 /* stream lists scroll; the legend with All / None / Invert stays visible */
 .wizard-stream-list { max-height: 25vh; overflow-y: auto; }
@@ -546,13 +541,22 @@ button.copy {
   margin: 6px 0; padding: 5px 8px; border-left: 3px solid var(--accent); border-radius: 4px; background: var(--panel-2);
   color: var(--text); font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; word-break: break-all;
 }
-.media-chip {
-  flex: none; font-size: 10px; text-transform: uppercase; letter-spacing: 0.4px; padding: 1px 6px; border-radius: 3px; color: #16181c; font-weight: 600; background: var(--media-any);
+/* stream media as a regular octagon (corners cut at 1/(2+√2) = 29.29% of the side) with its letter centred:
+   text-box trims the line to the cap height, so the grid centres the glyph itself, not the line box */
+.media-badge {
+  display: inline-grid; place-items: center; flex: none; vertical-align: middle;
+  width: 14px; height: 14px; border-radius: 29.29%; corner-shape: bevel;
+  background: var(--media-any); color: #16181c;
+  font: 700 9px/1 system-ui, sans-serif; text-box: trim-both cap alphabetic;
   &.media-video { background: var(--media-video); }
-  &.media-audio { background: var(--media-audio); color: #fff; }
-  &.media-subtitle { background: var(--media-subtitle); color: #fff; }
+  &.media-audio { background: var(--media-audio); }
+  &.media-subtitle { background: var(--media-subtitle); }
   &.media-data { background: var(--media-data); }
   &.media-attachment { background: var(--media-attachment); }
+}
+/* WebKit (macOS, Linux) has no corner-shape yet */
+@supports not (corner-shape: bevel) {
+  .media-badge { border-radius: 0; clip-path: polygon(29.29% 0, 70.71% 0, 100% 29.29%, 100% 70.71%, 70.71% 100%, 29.29% 100%, 0 70.71%, 0 29.29%); }
 }
 .job-error { margin: 0; padding: 6px 8px; background: rgba(255, 93, 93, 0.08); border: 1px solid rgba(255, 93, 93, 0.35); border-radius: 5px; color: #ffb3b3; font-size: 11px; white-space: pre-wrap; word-break: break-word; }
 .job-steps { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); }

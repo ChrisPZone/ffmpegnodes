@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import * as ipc from "../ipc/ffmpeg";
 import type { ProbeResult, StreamInfo } from "../model/types";
+import { MediaBadge } from "../nodes/ui/MediaBadge";
 import { newId, useGraph } from "../store/graph";
 import { readStored, storageKey } from "../store/storage";
 import {
@@ -148,7 +149,7 @@ export function WizardDialog({ onClose, onCreate }: { onClose: () => void; onCre
               {probe && (
                 <ul className="wizard-summary small">
                   {probe.streams.map((s) => (
-                    <li key={s.index} className={`media-${s.codec_type}`}>{s.codec_type}: {streamLabel(s)}</li>
+                    <li key={s.index}><MediaBadge media={s.codec_type} /> {streamLabel(s)}</li>
                   ))}
                 </ul>
               )}

@@ -7,6 +7,7 @@ import { deviceLabel, deviceStages, type Device } from "../model/devices";
 import { describeStream, fmtBytes, fmtDuration, splitPath, timeLeft } from "./jobInfo";
 import { cancelRun, lastErrorLines } from "./run";
 import { CopyButton } from "./CopyButton";
+import { MediaBadge } from "../nodes/ui/MediaBadge";
 
 const WIDTH = 460;
 
@@ -183,7 +184,7 @@ function JobPanel({ job: j }: { job: JobState }) {
             <div className="job-stream-list">
               {j.streams.map((s) => (
                 <div key={`${s.output}:${s.index}`} className="job-stream" title={describeStream(s).join(" · ")}>
-                  <span className={`media-chip media-${s.media}`}>{s.media}</span>
+                  <MediaBadge media={s.media} />
                   <span className="muted mono">
                     #{s.output}:{s.index}
                   </span>

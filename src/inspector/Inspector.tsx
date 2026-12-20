@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BatchSection } from "./BatchSection";
+import { MediaBadge } from "../nodes/ui/MediaBadge";
 import { exrChannels, OUTPUT_FILTERS, pickFolder, pickOpenFile, pickSaveFile } from "../ipc/ffmpeg";
 import { autoExrLayer, exrLayers, type ExrHeader } from "../model/exr";
 import { describeFormat, formatFromStream } from "../model/format";
 import { apiLabel, encoderOnGpuFrames, gpuResidency, isGpuEncoder, upstreamInput, type HwApi } from "../model/hw";
 import { encodersUsing, paramsNodeOf, PARAMS_PAD, resolveEncoder } from "../model/encoders";
 import type { AutoName, EncoderNodeData, EncoderParamsNodeData, FilterNodeData, GNode, Hdr10PlusNodeData, InputNodeData, InputOptions, Media, MuxerNodeData, MuxSlot, NodeData, ParamDef, ParamValues, PreviewNodeData, SelectorNodeData } from "../model/types";
-import { channelsName, describePick, rankStreams, selectorPick } from "../model/selectors";
+import { channelsName, describePick, rankStreams, selectorPick, streamBitrate } from "../model/selectors";
 import { openPreview, renderPreview, usePreviews } from "../ui/previews";
 import { PreviewTimeInput, previewTimeHelp } from "../ui/PreviewDialog";
 import { defaultFlavor, formatCommand } from "../serializer/shellQuote";
@@ -355,10 +356,11 @@ function InputInspector({ id, d }: { id: string; d: InputNodeData }) {
               {d.probe.streams.map((s) => (
                 <tr key={s.index}>
                   <td>#{s.index}</td>
-                  <td className={`media-text-${s.codec_type}`}>{s.codec_type}</td>
+                  <td><MediaBadge media={s.codec_type} /></td>
                   <td>{s.codec_name}{s.profile ? ` (${s.profile})` : ""}</td>
                   <td>{describeFormat(formatFromStream(s))}</td>
-                  <td>{s.tags?.language ?? ""}</td>
+                  <td className="num">{streamBitrate(s) ? `${Math.round(streamBitrate(s) / 1000)} kb/s` : ""}</td>
+                  <td title="Language">{s.tags?.language ?? ""}</td>
                 </tr>
               ))}
             </tbody>
@@ -890,7 +892,7 @@ function MuxerInspector({ id, d }: { id: string; d: MuxerNodeData }) {
           return (
             <div key={slot.id} className={`slot media-border-${media ?? "any"}`}>
               <div className="slot-head">
-                <b>#{i}</b> <span className={`media-text-${media}`}>{media}</span> <span className="muted">{what}</span>
+                <b>#{i}</b> <MediaBadge media={media} /> <span className="muted">{what}</span>
                 <span className="spacer" />
                 <button className="icon" disabled={i === 0} onClick={() => move(slot.id, -1)} title="Move up">↑</button>
                 <button className="icon" disabled={i === connected.length - 1} onClick={() => move(slot.id, 1)} title="Move down">↓</button>
