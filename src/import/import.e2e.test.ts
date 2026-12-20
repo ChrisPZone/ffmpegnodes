@@ -57,6 +57,7 @@ describe.skipIf(!ENABLED)("import with the real ffmpeg", () => {
 
   const commands: [string, (out: string) => string][] = [
     ["thumbnails every 5 s as a video", (out) => `ffmpeg -i "${sample}" -vf "fps=1/5,scale=160:-2,settb=AVTB,setpts=N/TB,fps=25" -an -c:v libx264 -pix_fmt yuv420p "${out}.mp4"`],
+    ["Scale Fit: longest edge, no upscale", (out) => `ffmpeg -i "${sample}" -vf "scale=w='min(160,iw)':h='min(160,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2" -an -c:v libx264 -preset ultrafast "${out}.mp4"`],
     ["split, generic filter and hstack", (out) => `ffmpeg -i "${sample}" -filter_complex "[0:v]split[a][b];[a]hflip[x];[b]vignette=PI/5[y];[x][y]hstack" -c:v libx264 -preset ultrafast -c:a aac "${out}.mkv"`],
     ["x265, opus and stream specifiers", (out) => `ffmpeg -i "${sample}" -map 0:v -map 0:a -c:v libx265 -crf 30 -preset ultrafast -x265-params log-level=error -c:a libopus -b:a 96k -ar 48000 "${out}.mkv"`],
     // "Copy for AI" names filters after their nodes; ffmpeg must take those names, ".2" and "~" included

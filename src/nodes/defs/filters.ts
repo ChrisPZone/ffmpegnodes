@@ -3,6 +3,7 @@
 import type { AudioFormat, HwApi, StreamFormat, VideoFormat } from "../../model/format";
 import type { PadDef, ParamDef, ParamValues } from "../../model/types";
 import { escapeFilterGraph, escapeOptionValue } from "../../serializer/escape";
+import { FIT_PARAMS, RESET_SAR_PARAM, SCALE_MODE_PARAM, fitOptions, fitSettings, fitSize, isFit, sizeOnly } from "./scaleFit";
 
 export interface FilterParamDef extends ParamDef {
   /** Emitted without "key=" in declaration order (until the first empty positional). */
@@ -108,6 +109,27 @@ function rate(v: unknown): number | undefined {
   return fps && Number.isFinite(fps) ? Math.round(fps * 1000) / 1000 : undefined;
 }
 
+/**
+ * Build for the Scale nodes: the normal options, or in Fit mode the fitting w/h options plus
+ * `others` (the options besides w and h).
+ */
+function scaleBuild(ffName: string, kind: "box" | "expr", others: string[]): NonNullable<FilterDef["build"]> {
+  return (p, args) => {
+    if (!isFit(p)) return args(ffName);
+    const rest = args(ffName, others);
+    const tail = rest.length > ffName.length ? `:${rest.slice(ffName.length + 1)}` : "";
+    return `${ffName}=${fitOptions(fitSettings(p), kind)}${tail}`;
+  };
+}
+
+/** A Scale node's output size: Fit mode, or w/h with -1/-n (anamorphic input is taken as square pixels). */
+function scaledSize(f: VideoFormat, p: ParamValues, kind: "box" | "expr"): { width?: number; height?: number } {
+  if (isFit(p)) return f.width && f.height ? fitSize(fitSettings(p), kind, f.width, f.height) : {};
+  const w = num(p.w);
+  const h = num(p.h);
+  return { width: scaleDim(w, h, f.width, f.height), height: scaleDim(h, w, f.height, f.width) };
+}
+
 /** scale's -1/-n semantics: keep aspect ratio, rounded to a multiple of n. */
 function scaleDim(target: number | undefined, other: number | undefined, inSelf?: number, inOther?: number) {
   if (target === undefined) return undefined;
@@ -150,10 +172,13 @@ export const FILTERS: FilterDef[] = [
     media: "video",
     category: "Geometry",
     keywords: ["resize", "resolution", "downscale", "upscale"],
-    description: "Resize video. -1 keeps the aspect ratio, -2 also keeps the size even.",
+    description: "Resize video. -1 keeps the aspect ratio, -2 also keeps the size even. Fit limits the longest edge of landscape and portrait videos alike.",
     params: [
-      { name: "w", label: "Width", type: "string", default: "1920", positional: true, face: true },
-      { name: "h", label: "Height", type: "string", default: "-2", positional: true, face: true },
+      SCALE_MODE_PARAM,
+      sizeOnly({ name: "w", label: "Width", type: "string", default: "1920", positional: true, face: true }),
+      sizeOnly({ name: "h", label: "Height", type: "string", default: "-2", positional: true, face: true }),
+      ...FIT_PARAMS,
+      RESET_SAR_PARAM,
       {
         name: "flags",
         label: "Algorithm",
@@ -180,11 +205,10 @@ export const FILTERS: FilterDef[] = [
     ],
     inputs: () => [vIn()],
     outputs: () => [vOut()],
+    build: scaleBuild("scale", "box", ["reset_sar", "flags", "in_color_matrix", "in_range"]),
     transform: ([i], p) => {
       const f = asVideo(i);
-      const w = num(p.w);
-      const h = num(p.h);
-      return [{ ...f, width: scaleDim(w, h, f.width, f.height), height: scaleDim(h, w, f.height, f.width) }];
+      return [{ ...f, ...scaledSize(f, p, "box") }];
     },
   },
   {
@@ -731,10 +755,13 @@ export const FILTERS: FilterDef[] = [
     keywords: ["resize", "nvidia", "gpu", "cuda", "p010"],
     gpu: "cuda",
     description:
-      "Resize and/or convert the pixel format on an NVIDIA GPU. Needs an Input with HW decode = cuda; frames stay in GPU memory for nvenc.",
+      "Resize and/or convert the pixel format on an NVIDIA GPU. Needs an Input with HW decode = cuda; frames stay in GPU memory for nvenc. Fit limits the longest edge.",
     params: [
-      { name: "w", label: "Width", type: "string", default: "1920", positional: true, face: true },
-      { name: "h", label: "Height", type: "string", default: "-2", positional: true, face: true },
+      SCALE_MODE_PARAM,
+      sizeOnly({ name: "w", label: "Width", type: "string", default: "1920", positional: true, face: true }),
+      sizeOnly({ name: "h", label: "Height", type: "string", default: "-2", positional: true, face: true }),
+      ...FIT_PARAMS,
+      RESET_SAR_PARAM,
       {
         name: "format",
         label: "Pixel format",
@@ -752,15 +779,13 @@ export const FILTERS: FilterDef[] = [
     ],
     inputs: () => [vIn()],
     outputs: () => [vOut()],
+    build: scaleBuild("scale_cuda", "box", ["reset_sar", "format", "interp_algo"]),
     transform: ([i], p) => {
       const f = asVideo(i);
-      const w = num(p.w);
-      const h = num(p.h);
       return [
         {
           ...f,
-          width: scaleDim(w, h, f.width, f.height),
-          height: scaleDim(h, w, f.height, f.width),
+          ...scaledSize(f, p, "box"),
           pix_fmt: p.format ? String(p.format) : f.pix_fmt,
           hw: "cuda",
         },
@@ -863,19 +888,20 @@ export const FILTERS: FilterDef[] = [
     category: "Vulkan",
     keywords: ["resize", "gpu", "vulkan", "amd", "intel", "nvidia"],
     gpu: "vulkan",
-    description: "Resize on the GPU with Vulkan. Frames stay in GPU memory for other Vulkan filters and Vulkan encoders.",
+    description: "Resize on the GPU with Vulkan. Frames stay in GPU memory for other Vulkan filters and Vulkan encoders. Fit limits the longest edge.",
     params: [
-      { name: "w", label: "Width", type: "string", default: "1920", always: true, face: true, description: "-2 keeps the aspect ratio (even)." },
-      { name: "h", label: "Height", type: "string", default: "-2", always: true, face: true, description: "-2 keeps the aspect ratio (even)." },
+      SCALE_MODE_PARAM,
+      sizeOnly({ name: "w", label: "Width", type: "string", default: "1920", always: true, face: true, description: "-2 keeps the aspect ratio (even)." }),
+      sizeOnly({ name: "h", label: "Height", type: "string", default: "-2", always: true, face: true, description: "-2 keeps the aspect ratio (even)." }),
+      ...FIT_PARAMS,
       { name: "scaler", label: "Algorithm", type: "enum", default: "bilinear", options: opts(["bilinear", "bilinear (default)"], ["nearest", "nearest (pixel art)"]), doc: false },
     ],
     inputs: () => [vIn()],
     outputs: () => [vOut()],
+    build: scaleBuild("scale_vulkan", "expr", ["scaler"]),
     transform: ([i], p) => {
       const f = asVideo(i);
-      const w = num(p.w);
-      const h = num(p.h);
-      return [{ ...f, width: scaleDim(w, h, f.width, f.height), height: scaleDim(h, w, f.height, f.width), hw: "vulkan" }];
+      return [{ ...f, ...scaledSize(f, p, "expr"), hw: "vulkan" }];
     },
   },
   {

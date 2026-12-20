@@ -4,6 +4,7 @@
 import type { Capabilities, FilterHelp, FilterNodeData, ParamValues } from "../model/types";
 import { FILTERS, type FilterDef, type FilterParamDef } from "../nodes/defs/filters";
 import { GENERIC_ID, RAW_PARAM, genericDef } from "../nodes/defs/generic";
+import { FIT_MODE } from "../nodes/defs/scaleFit";
 import { escapeFilterGraph, escapeOptionValue } from "../serializer/escape";
 import { filterText } from "../serializer/filtergraph";
 import { parseFiltergraph, type FgArg, type FgFilter } from "./filtergraph";
@@ -100,12 +101,43 @@ function assignCurated(def: FilterDef, combo: ParamValues, args: FgArg[]): Param
   return params;
 }
 
+const FIT_OPTIONS = new Set(["w", "h", "width", "height", "force_original_aspect_ratio", "force_divisible_by"]);
+
+/**
+ * A Scale node in Fit mode that renders exactly this filter: the limits are tried from the
+ * numbers in its w / h expressions.
+ */
+function fitFilter(def: FilterDef, f: FgFilter, positional: string[], want: Map<string, string> | undefined): FilterNodeData | undefined {
+  if (!want || !def.params.some((p) => p.name === "mode")) return undefined;
+  const w = want.get("w") ?? want.get("width");
+  const h = want.get("h") ?? want.get("height");
+  if (!w || !h || !(/\b(iw|ih)\b/.test(w + h) || want.has("force_original_aspect_ratio"))) return undefined;
+  const nums = [...new Set([...`${w} ${h}`.matchAll(/\d+/g)].map((m) => Number(m[0])))].filter((n) => n >= 16);
+  if (!nums.length || nums.length > 4) return undefined;
+  const rest = f.args.filter((a, k) => (a.key === undefined ? k >= 2 : !FIT_OPTIONS.has(a.key)));
+  const base = assignCurated(def, {}, rest);
+  if (!base) return undefined;
+  const long = Math.max(...nums);
+  for (const short of ["", ...nums.filter((n) => n < long).map(String)])
+    for (const divisible of ["2", "1", "4", "8", "16"])
+      for (const upscale of [false, true]) {
+        const params: ParamValues = { ...base, mode: FIT_MODE, long, short, upscale, divisible };
+        const got = reparse(filterText(def, params));
+        if (got && got.name === f.name && sameArgs(want, byName(got.args, positional))) return { kind: "filter", defId: def.id, params };
+      }
+  return undefined;
+}
+
 /** A curated node that renders exactly this filter, if there is one. */
 export function curatedFilter(f: FgFilter): FilterNodeData | undefined {
   for (const def of FILTERS) {
     if (def.id === "letterbox" || (def.ffName !== f.name && !def.build)) continue;
     const positional = def.params.filter((p) => p.positional && !p.ui).map((p) => p.name);
     const want = byName(f.args, positional);
+    if (def.ffName === f.name) {
+      const fit = fitFilter(def, f, positional, want);
+      if (fit) return fit;
+    }
     for (const combo of uiCombos(def)) {
       const params = assignCurated(def, combo, f.args);
       if (!params) continue;

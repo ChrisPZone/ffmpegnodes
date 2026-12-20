@@ -96,6 +96,37 @@ describe("filtergraph parser", () => {
   });
 });
 
+describe("Scale Fit mode import", () => {
+  const settings: { long: number; short?: string; divisible?: string; upscale?: boolean }[] = [
+    { long: 1280 },
+    { long: 1280, divisible: "1", upscale: true },
+    { long: 1920, short: "1080" },
+    { long: 1920, short: "1080", divisible: "16", upscale: true },
+  ];
+  for (const id of ["scale", "scale_cuda", "scale_vulkan"]) {
+    it(`reads ${id} Fit back`, () => {
+      const def = FILTERS.find((d) => d.id === id)!;
+      for (const s of settings) {
+        const text = filterText(def, { ...defaultParams(def.params), mode: "fit", ...(s as Record<string, string | number | boolean>) });
+        const back = curatedFilter(parseFiltergraph(text).filters[0]);
+        expect(back?.defId, text).toBe(id);
+        expect(back!.params, text).toMatchObject({ mode: "fit", long: s.long, short: s.short ?? "", upscale: !!s.upscale, divisible: s.divisible ?? "2" });
+        expect(filterText(def, back!.params)).toBe(text);
+      }
+    });
+  }
+
+  it("reads a hand-written Fit with quotes and other options", () => {
+    const f = parseFiltergraph("scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos").filters[0];
+    expect(curatedFilter(f)).toMatchObject({ defId: "scale", params: { mode: "fit", long: 1280, short: "", upscale: false, divisible: "2", flags: "lanczos" } });
+  });
+
+  it("leaves other expressions to the width × height mode or a generic node", () => {
+    expect(curatedFilter(parseFiltergraph("scale=w=min(1280\\,iw):h=-2").filters[0])?.params.mode).not.toBe("fit");
+    expect(curatedFilter(parseFiltergraph("scale=w=min(1280\\,iw):h=min(720\\,ih):force_original_aspect_ratio=increase").filters[0])).toBeUndefined();
+  });
+});
+
 describe("parseArgs", () => {
   it("splits inputs, outputs, specifiers and globals", () => {
     const c = parseArgs(["-y", "-hide_banner", "-ss", "10", "-i", "a.mkv", "-vcodec", "libx264", "-b:v:0", "2M", "-an", "o.mp4"]);
