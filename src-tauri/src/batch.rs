@@ -81,8 +81,8 @@ pub fn expand(items: &[String]) -> Result<BatchFiles, String> {
                     continue;
                 }
                 let s = p.to_string_lossy().into_owned();
-                // left behind by a stopped HDR10+ job
-                if !s.contains(".hdr10plus-tmp") {
+                // left behind by a stopped job (HDR10+ temp files, `.part` files)
+                if !s.contains(".hdr10plus-tmp") && !crate::outputs::is_part_file(&s) {
                     found.push(s);
                 }
             }
@@ -132,7 +132,7 @@ mod tests {
     #[test]
     fn expands_patterns_in_item_order() {
         let dir = tmp("glob");
-        for n in ["b.mkv", "a.mkv", "c.mp4", "Movie [2020].mkv", "x.hdr10plus-tmp.mkv", "sub/d.mkv"] {
+        for n in ["b.mkv", "a.mkv", "c.mp4", "Movie [2020].mkv", "x.hdr10plus-tmp.mkv", "y.part.mkv", "sub/d.mkv"] {
             std::fs::write(dir.join(n), b"x").unwrap();
         }
         let d = dir.to_string_lossy().into_owned();

@@ -1,12 +1,14 @@
 // The Input's batch list: more files to run the graph on. The Input's own path stays the file
-// the editor shows; ◀ ▶ makes another file of the list the shown one.
-import { useEffect, useState } from "react";
+// the editor shows; clicking a file of the list (or ↑ ↓ in it) makes it the shown one.
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { pickOpenFiles } from "../ipc/ffmpeg";
 import { pathKey } from "../batch/prepare";
 import { splitPath } from "../model/sequence";
 import type { InputNodeData } from "../model/types";
 import { useGraph } from "../store/graph";
 import { batchFiles } from "../ui/batch";
+import { ITEM_DOT, ITEM_TEXT } from "../ui/BatchPanel";
+import { belowFolder, commonFolder, filterFiles, lastBatchItems } from "../batch/fileList";
 import { CommitText, Section } from "./widgets";
 
 type Files = { files: string[]; unmatched: string[]; error?: string };
@@ -41,7 +43,6 @@ export function BatchSection({ id, d, setPath }: { id: string; d: InputNodeData;
   const setItems = (next: string[]) => updateData(id, (x) => (x.kind === "input" ? { ...x, batch: next.length ? { items: next } : undefined } : x));
   const r = useBatchFiles(items);
   const at = r ? r.files.findIndex((f) => pathKey(f) === pathKey(d.path)) : -1;
-  const go = (k: number) => r && r.files.length && setPath(r.files[(k + r.files.length) % r.files.length]);
 
   const addFiles = async () => {
     const picked = await pickOpenFiles();
@@ -70,19 +71,10 @@ export function BatchSection({ id, d, setPath }: { id: string; d: InputNodeData;
       </div>
       {items.length > 0 && (
         <>
-          <div className="row batch-nav">
-            <span className={`small ${r?.error || (r && !r.files.length) ? "warning-text" : "muted"}`}>
-              {!r ? "Looking for files…" : r.error ? r.error : `${r.files.length} file${r.files.length === 1 ? "" : "s"}${at < 0 && r.files.length ? " (the shown file is not one of them)" : ""}`}
-            </span>
-            <span className="spacer" />
-            <button className="small" disabled={!r?.files.length} title="Show the previous file" onClick={() => go(at < 0 ? 0 : at - 1)}>
-              ◀
-            </button>
-            <span className="small mono">{r?.files.length ? `${at + 1 || "–"}/${r.files.length}` : "–"}</span>
-            <button className="small" disabled={!r?.files.length} title="Show the next file" onClick={() => go(at + 1)}>
-              ▶
-            </button>
+          <div className={`small ${r?.error || (r && !r.files.length) ? "warning-text" : "muted"}`}>
+            {!r ? "Looking for files…" : r.error ? r.error : `${r.files.length} file${r.files.length === 1 ? "" : "s"}${at < 0 && r.files.length ? " (the shown file is not one of them)" : ""}`}
           </div>
+          {!!r?.files.length && <FileList files={r.files} at={at} setPath={setPath} />}
           {r?.unmatched.map((u) => (
             <div key={u} className="small warning-text">
               No files: {u}
@@ -91,5 +83,89 @@ export function BatchSection({ id, d, setPath }: { id: string; d: InputNodeData;
         </>
       )}
     </Section>
+  );
+}
+
+/** Above this many files the list gets a filter box. */
+const FILTER_FROM = 30;
+
+/** The batch's files; the shown one is selected, a click or ↑ ↓ shows another. */
+function FileList({ files, at, setPath }: { files: string[]; at: number; setPath: (p: string) => void }) {
+  const batches = useGraph((s) => s.batches);
+  const focusJob = useGraph((s) => s.focusJob);
+  const jobs = useGraph((s) => s.jobs);
+  const [query, setQuery] = useState("");
+  const folder = useMemo(() => commonFolder(files), [files]);
+  const shown = useMemo(() => (files.length > FILTER_FROM ? filterFiles(files, folder, query) : files.map((_, i) => i)), [files, folder, query]);
+  const last = useMemo(() => lastBatchItems(batches), [batches]);
+  const list = useRef<HTMLDivElement>(null);
+
+  // keep the shown file in view
+  useEffect(() => {
+    list.current?.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
+  }, [at, shown]);
+
+  const onKey = (e: KeyboardEvent) => {
+    if (!shown.length) return;
+    const k = shown.indexOf(at);
+    const next = e.key === "ArrowDown" ? (k < 0 ? 0 : Math.min(shown.length - 1, k + 1)) : e.key === "ArrowUp" ? (k < 0 ? 0 : Math.max(0, k - 1)) : e.key === "Home" ? 0 : e.key === "End" ? shown.length - 1 : undefined;
+    if (next === undefined) return;
+    e.preventDefault();
+    if (shown[next] !== at) setPath(files[shown[next]]);
+  };
+
+  return (
+    <>
+      {files.length > FILTER_FROM && (
+        <input type="search" className="batch-filter" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Filter ${files.length} files…`} />
+      )}
+      {folder && (
+        <div className="small muted batch-folder" title={folder}>
+          {folder}
+        </div>
+      )}
+      <div ref={list} className="batch-files" role="listbox" tabIndex={0} aria-label="Batch files" aria-activedescendant={at >= 0 ? `batch-file-${at}` : undefined} onKeyDown={onKey}>
+        {shown.map((i) => {
+          const f = files[i];
+          const it = last.get(pathKey(f));
+          const job = it?.jobId ? jobs.find((j) => j.id === it.jobId) : undefined;
+          return (
+            <div
+              key={f}
+              id={`batch-file-${i}`}
+              role="option"
+              aria-selected={i === at}
+              className={`batch-file${i === at ? " selected" : ""}`}
+              title={[f, it?.error ?? ""].filter(Boolean).join("\n")}
+              onClick={() => i !== at && setPath(f)}
+            >
+              <span className={`job-dot ${it ? ITEM_DOT[it.state] : ""}`} />
+              <FileName name={belowFolder(f, folder)} />
+              {it &&
+                (job ? (
+                  <button className={`link small batch-file-state ${it.state}`} title="Show the job" onClick={(e) => (e.stopPropagation(), focusJob(job.id))}>
+                    {ITEM_TEXT[it.state] || "running"}
+                  </button>
+                ) : (
+                  <span className={`small batch-file-state ${it.state}`}>{ITEM_TEXT[it.state] || "running"}</span>
+                ))}
+            </div>
+          );
+        })}
+        {!shown.length && <div className="small muted batch-file">No file matches the filter.</div>}
+      </div>
+    </>
+  );
+}
+
+/** A name cut in the middle when it doesn't fit: the end (number, extension) stays visible. */
+function FileName({ name }: { name: string }) {
+  const chars = [...name];
+  const tail = chars.length > 24 ? chars.slice(-14).join("") : "";
+  return (
+    <span className="batch-file-name">
+      <span className="head">{tail ? chars.slice(0, -14).join("") : name}</span>
+      {tail && <span className="tail">{tail}</span>}
+    </span>
   );
 }

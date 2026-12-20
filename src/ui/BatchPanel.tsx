@@ -17,8 +17,8 @@ export const batchStatusClass = (b: BatchState) => (b.running ? "running" : batc
 
 const batchStatusText = (b: BatchState) => (b.running ? (b.stopping ? "Stopping…" : "Running") : { running: "", failed: "Done, with failures", cancelled: "Stopped", success: "Done" }[batchStatusClass(b)]);
 
-const ITEM_DOT: Record<BatchItem["state"], string> = { queued: "", preparing: "", ready: "", running: "running", done: "success", failed: "failed", skipped: "cancelled", cancelled: "cancelled" };
-const ITEM_TEXT: Record<BatchItem["state"], string> = { queued: "waiting", preparing: "reading", ready: "ready", running: "", done: "done", failed: "failed", skipped: "skipped", cancelled: "stopped" };
+export const ITEM_DOT: Record<BatchItem["state"], string> = { queued: "", preparing: "", ready: "", running: "running", done: "success", failed: "failed", skipped: "cancelled", cancelled: "cancelled" };
+export const ITEM_TEXT: Record<BatchItem["state"], string> = { queued: "waiting", preparing: "reading", ready: "ready", running: "", done: "done", failed: "failed", skipped: "skipped", cancelled: "stopped" };
 
 export function BatchPanels() {
   const batches = useGraph((s) => s.batches);

@@ -10,6 +10,8 @@ import { hdr10plusPlan, type Hdr10PlusPlan } from "../serializer/hdr10plus";
 import { hdr10plusSteps, runHdr10PlusJob } from "./hdr10plusJob";
 import { defaultFlavor, formatCommand } from "../serializer/shellQuote";
 import { keepExistingPaths } from "../model/outputName";
+import { serialize } from "../serializer";
+import { finishOutputs, outputFinishes, type FinishIpc, type JobResult, type OutputFinish } from "./finishOutputs";
 
 /** The program a job's ffmpeg commands start: the path from Settings, else ffmpeg from PATH. */
 const ffmpegProgram = () => useGraph.getState().settings.ffmpegPath.trim() || "ffmpeg";
@@ -31,15 +33,18 @@ let seq = 0;
 /**
  * Starts ffmpeg as a new job; other jobs keep running. Returns the job id, or undefined if nothing
  * started. `opts.graph` is the graph `ser` came from (default: the editor's); a batch job does not
- * ask about busy outputs, it just doesn't start.
+ * ask about busy outputs, it just doesn't start. The job runs `opts.graph` serialized again with
+ * `partFiles`: Outputs are written to `.part` files and renamed when it succeeded.
  */
-export async function startRun(ser: SerializeResult, errors: number, opts: { graph?: Graph; batchId?: string } = {}): Promise<string | undefined> {
+export async function startRun(shown: SerializeResult, errors: number, opts: { graph?: Graph; batchId?: string } = {}): Promise<string | undefined> {
   const st = useGraph.getState();
   if (errors > 0) {
     st.showToast("Fix the errors in Problems before running.");
     return;
   }
-  if (ser.outputs.length === 0) {
+  const graph: Graph = opts.graph ?? { nodes: st.nodes as GNode[], edges: st.edges };
+  const ser = serialize(graph, { partFiles: true });
+  if (shown.outputs.length === 0 || ser.outputs.length === 0) {
     st.showToast("Nothing to run: connect streams to an Output.");
     return;
   }
@@ -49,7 +54,7 @@ export async function startRun(ser: SerializeResult, errors: number, opts: { gra
 
   // Outputs with Overwrite off: ask before replacing a file (a batch checks this itself and skips the file)
   if (!opts.batchId) {
-    const keep = keepExistingPaths(opts.graph ?? { nodes: st.nodes as GNode[], edges: st.edges }, ser.outputs);
+    const keep = keepExistingPaths(graph, ser.outputs);
     const exist = keep.length ? await ipc.pathsExist(keep).catch(() => keep.map(() => false)) : [];
     const found = keep.filter((_, i) => exist[i]);
     const what = found.length === 1 ? `${found[0]} already exists` : `These files already exist:\n${found.join("\n")}\n`;
@@ -61,7 +66,7 @@ export async function startRun(ser: SerializeResult, errors: number, opts: { gra
   const id = `job-${Date.now().toString(36)}-${n}-${crypto.randomUUID().slice(0, 6)}`;
   const args = [...RUN_PREFIX, ...ser.args];
   const duration = ser.durationSec;
-  const graph: Graph = opts.graph ?? { nodes: st.nodes as GNode[], edges: st.edges };
+  const finishes = outputFinishes(graph, ser);
   const inputs = ser.inputOrder.map((nid) => {
     const node = graph.nodes.find((x) => x.id === nid);
     return node?.data.kind === "input" ? node.data.path.trim() : "";
@@ -106,7 +111,7 @@ export async function startRun(ser: SerializeResult, errors: number, opts: { gra
   });
 
   if (hdr) {
-    void runHdr10Plus(id, graph, plan, args, handlers, patch, log);
+    void runHdr10Plus(id, graph, plan, args, handlers, patch, log, finishes);
     return id;
   }
   try {
@@ -114,19 +119,15 @@ export async function startRun(ser: SerializeResult, errors: number, opts: { gra
       id,
       args,
       st.settings,
-      handlers((success, code) =>
-        patch((j) => ({
-          running: false,
-          stopping: false,
-          endedAt: Date.now(),
-          progress: success && !j.stopping ? 1 : j.progress,
-          result: success && !j.stopping ? "success" : j.stopping ? "cancelled" : "failed",
-          log: [...j.log, success ? (j.stopping ? "■ stopped" : "✔ finished") : `✖ ffmpeg exited with code ${code ?? "?"}`],
-        })),
-      ),
+      handlers((success, code) => {
+        const stopping = !!useGraph.getState().jobs.find((j) => j.id === id)?.stopping;
+        log(success ? (stopping ? "■ stopped" : "✔ ffmpeg finished") : `✖ ffmpeg exited with code ${code ?? "?"}`);
+        void endJob(id, success && !stopping ? "success" : stopping ? "cancelled" : "failed", finishes, log);
+      }),
     );
   } catch (e) {
-    patch((j) => ({ running: false, endedAt: Date.now(), result: "failed", log: [...j.log, `✖ ${String(e)}`] }));
+    log(`✖ ${String(e)}`);
+    void endJob(id, "failed", finishes, log);
   }
   return id;
 }
@@ -142,6 +143,7 @@ async function runHdr10Plus(
   handlers: (onDone: (success: boolean, code: number | null) => void) => ipc.JobHandlers,
   patch: (fn: (j: JobState) => Partial<JobState>) => void,
   log: (line: string) => void,
+  finishes: OutputFinish[],
 ) {
   const settings = useGraph.getState().settings;
   const job = () => useGraph.getState().jobs.find((x) => x.id === id);
@@ -197,13 +199,25 @@ async function runHdr10Plus(
     command: (label, a, group) => addCommand(id, label, a, group),
   });
   stepStoppers.delete(id);
-  patch((j) => ({
+  if (result === "cancelled") log("■ stopped (the output was not written)");
+  await endJob(id, result, finishes, log);
+}
+
+const finishIpc: FinishIpc = { rename: ipc.finishPartFile, remove: ipc.removePartFiles, copyDates: ipc.copyFileDates, exists: ipc.pathsExist };
+
+/** Renames or deletes the job's `.part` files, copies dates, then marks the job ended. */
+async function endJob(id: string, ran: JobResult, finishes: OutputFinish[], log: (line: string) => void) {
+  const result = await finishOutputs(finishes, ran, finishIpc, log).catch((e) => {
+    log(`✖ ${String(e)}`);
+    return "failed" as const;
+  });
+  useGraph.getState().updateJob(id, (j) => ({
     running: false,
     stopping: false,
     endedAt: Date.now(),
     progress: result === "success" ? 1 : j.progress,
     result,
-    log: [...j.log, result === "success" ? "✔ finished" : result === "cancelled" ? "■ stopped (the output was not written)" : "✖ failed"],
+    log: result === "success" ? [...j.log, "✔ finished"] : result === "failed" && ran === "failed" && !j.log.at(-1)?.startsWith("✖") ? [...j.log, "✖ failed"] : j.log,
   }));
 }
 
@@ -226,10 +240,10 @@ export function waitForJob(id: string): Promise<NonNullable<JobState["result"]>>
   });
 }
 
-/** The last few ffmpeg lines, without our own command and "✖ exited" lines. */
+/** The last few ffmpeg lines, without our own command, status and "✖ exited" lines; our own errors (a rename …) are kept. */
 export function lastErrorLines(log: string[]): string[] {
   return log
-    .filter((l) => l.trim() && !/^(\$ |✖|■|✔)/.test(l))
+    .filter((l) => l.trim() && !/^(\$ |■|✔|⚠|✖ ffmpeg exited|✖ failed$)/.test(l))
     .slice(-3);
 }
 

@@ -12,7 +12,8 @@ import { PreviewTimeInput, previewTimeHelp } from "../ui/PreviewDialog";
 import { defaultFlavor, formatCommand } from "../serializer/shellQuote";
 import { CopyButton } from "../ui/CopyButton";
 import { DEFAULT_AUTO_NAME, encoderDefaults, findPad, newEncoderParamsData, nodeTitle, slotSource } from "../nodes/defs";
-import { outputPath } from "../model/outputName";
+import { dateSourcePath, outputPath } from "../model/outputName";
+import { writesPartFile } from "../model/partFile";
 import { ENCODERS, encoderParamDocRef, getEncoderSchema, isParamChanged, isParamVisible, withDefaults, type EncoderParamDef } from "../nodes/defs/encoders";
 import { paramDocRef } from "../nodes/defs/filters";
 import { filterDefOf } from "../nodes/defs/generic";
@@ -703,6 +704,8 @@ const DISPOSITIONS = [
   { value: "0", label: "none (clear)" },
 ];
 
+const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+
 /** Automatic name settings per Output, so switching to manual and back keeps them. */
 const lastAutoName = new Map<string, AutoName>();
 
@@ -714,6 +717,7 @@ function MuxerInspector({ id, d }: { id: string; d: MuxerNodeData }) {
   const self = nodes.find((n) => n.id === id) as GNode<MuxerNodeData> | undefined;
   const path = self ? outputPath({ nodes: nodes as GNode[], edges }, { ...self, data: d }) : d.path;
   const fmt = resolveFormat({ format: d.format, path });
+  const dateSource = self ? dateSourcePath({ nodes: nodes as GNode[], edges }, { ...self, data: d }) : undefined;
   const auto = d.autoName;
   if (auto) lastAutoName.set(id, auto);
   const setAuto = (patch: Partial<AutoName>) => auto && update({ autoName: { ...auto, ...patch } });
@@ -742,10 +746,10 @@ function MuxerInspector({ id, d }: { id: string; d: MuxerNodeData }) {
 
   return (
     <>
+      <Field label="Enabled" hint="Off: left out of the command, with the nodes that only feed it">
+        <Toggle checked={!d.disabled} onChange={(on) => update({ disabled: !on })} label="Render this Output" />
+      </Field>
       <Section title="File">
-        <Field label="Enabled" hint="Off: left out of the command, with the nodes that only feed it">
-          <Toggle checked={!d.disabled} onChange={(on) => update({ disabled: !on })} label="Render this Output" />
-        </Field>
         <Field label="Automatic name" hint="Folder, prefix, Input name, suffix and extension">
           <Toggle
             checked={!!auto}
@@ -804,6 +808,26 @@ function MuxerInspector({ id, d }: { id: string; d: MuxerNodeData }) {
             </div>
           </>
         )}
+        <Field label="Overwrite" hint="Replace the file when it exists. Off: a run asks first, a batch skips the file" changed={d.overwrite === false}>
+          <input type="checkbox" checked={d.overwrite !== false} onChange={(e) => update({ overwrite: e.target.checked })} />
+        </Field>
+        <Field
+          label="Write to temporary file first"
+          changed={d.partFile === false}
+          hint={
+            writesPartFile({ ...d, partFile: true, path }, fmt)
+              ? "Write <name>.part.<ext>, renamed when the job succeeds. Stopped: it is kept. Failed: it is deleted"
+              : path.trim()
+                ? "Not for image sequences, several files, pipes or URLs"
+                : "The Output has no file name yet"
+          }
+        >
+          <input type="checkbox" checked={d.partFile !== false} disabled={!writesPartFile({ ...d, partFile: true, path }, fmt)} onChange={(e) => update({ partFile: e.target.checked })} />
+        </Field>
+        <Field label="Keep file date of source file" changed={!!d.keepDates} hint={dateSource ? `Modified and created date of ${fileName(dateSource)}` : "No source file"}>
+          <input type="checkbox" checked={!!d.keepDates} disabled={!dateSource && !d.keepDates} onChange={(e) => update({ keepDates: e.target.checked })} />
+        </Field>
+        <hr className="section-divider" />
         <Field label="Container" hint={d.format === "auto" ? `auto → ${fmt ?? "unknown extension"}` : undefined}>
           <select value={d.format} onChange={(e) => update({ format: e.target.value })}>
             <option value="auto">auto (from extension)</option>
@@ -829,9 +853,6 @@ function MuxerInspector({ id, d }: { id: string; d: MuxerNodeData }) {
             )}
           </>
         )}
-        <Field label="Overwrite" hint="Replace the file when it exists. Off: a run asks first, a batch skips the file">
-          <input type="checkbox" checked={d.overwrite !== false} onChange={(e) => update({ overwrite: e.target.checked })} />
-        </Field>
         <Field label="End with shortest stream" hint="-shortest: stop when the first stream ends, e.g. a looped image with audio">
           <input type="checkbox" checked={!!d.shortest} onChange={(e) => update({ shortest: e.target.checked })} />
         </Field>

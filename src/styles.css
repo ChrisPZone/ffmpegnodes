@@ -313,6 +313,8 @@ body.resizing-h { cursor: row-resize; }
   & summary.changed { color: var(--changed); }
 }
 .section-body { padding: 6px 0 2px; }
+/* splits a section into groups, e.g. the Output's file name from its container settings */
+.section-divider { margin: 10px 0; border: 0; border-top: 1px solid var(--border); }
 .selector-matches {
   margin: 4px 0; padding-left: 20px; line-height: 1.6;
   & li.picked { font-weight: 600; color: var(--accent); }
@@ -332,6 +334,11 @@ body.resizing-h { cursor: row-resize; }
   & > input:not([type="checkbox"]), & > select { width: 100%; min-width: 0; }
 }
 .field-hint { grid-column: 2; font-size: 10.5px; color: var(--muted); }
+/* a checkbox or switch alone: its hint goes to the right of it, on the same row */
+.field:has(> .field-control > input[type="checkbox"]:only-child, > .field-control > [role="switch"]:only-child) {
+  grid-template-columns: 110px auto 1fr;
+  & .field-hint { grid-column: 3; grid-row: 1; }
+}
 .num {
   display: flex; gap: 6px; width: 100%; align-items: center;
   & input[type="range"] { flex: 1; padding: 0; min-width: 0; }
@@ -529,7 +536,11 @@ button.copy {
 }
 .job-stream-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mono { font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
-.auto-path { margin: 4px 0; font-family: ui-monospace, Consolas, monospace; font-size: 11px; word-break: break-all; }
+/* the Output's automatic file name: what the settings above add up to */
+.auto-path {
+  margin: 6px 0; padding: 5px 8px; border-left: 3px solid var(--accent); border-radius: 4px; background: var(--panel-2);
+  color: var(--text); font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; word-break: break-all;
+}
 .media-chip {
   flex: none; font-size: 10px; text-transform: uppercase; letter-spacing: 0.4px; padding: 1px 6px; border-radius: 3px; color: #16181c; font-weight: 600; background: var(--media-any);
   &.media-video { background: var(--media-video); }
@@ -583,7 +594,29 @@ button.copy {
 .batch-item {
   & input { flex: 1; min-width: 0; }
 }
-.batch-nav { align-items: center; gap: 6px; }
+/* the Inspector's list of a batch's files */
+.batch-filter { width: 100%; margin: 6px 0 2px; }
+.batch-folder { margin: 4px 0 2px; font-family: ui-monospace, Consolas, monospace; word-break: break-all; }
+.batch-files {
+  max-height: 240px; overflow-y: auto; margin: 2px 0 4px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2);
+  &:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+}
+.batch-file {
+  display: grid; grid-template-columns: 9px minmax(0, 1fr) auto; align-items: center; gap: 6px; padding: 3px 8px; font-size: 12px; cursor: pointer;
+  &:hover { background: var(--panel); }
+  &.selected { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
+}
+.batch-file-name {
+  display: flex; min-width: 0; white-space: nowrap;
+  & .head { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  & .tail { flex: none; }
+}
+.batch-file-state {
+  font-size: 11px; color: var(--muted);
+  &.failed { color: var(--error); }
+  &.done { color: #3fb46e; }
+}
+button.batch-file-state { padding: 0 4px; border: 0; background: none; text-decoration: underline dotted; cursor: pointer; }
 .settings-group {
   display: flex; flex-direction: column; gap: 2px; margin: 8px 0; padding-top: 6px; border-top: 1px solid var(--border);
   & .field.inline { display: flex; align-items: center; gap: 8px; margin: 2px 0; font-size: 12px; }

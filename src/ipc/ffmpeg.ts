@@ -231,6 +231,24 @@ export async function hdr10plusInject(stepId: string, req: { input: string; outp
 }
 
 /** Deletes temporary files of an HDR10+ job (Rust refuses names without ".hdr10plus-tmp"). */
+/** Renames a finished job's `.part` file to its final name (replacing an existing file). */
+export async function finishPartFile(part: string, path: string): Promise<void> {
+  if (!isTauri()) return;
+  await invoke("finish_part_file", { part, path });
+}
+
+/** Deletes `.part` files (only those); missing ones are fine. */
+export async function removePartFiles(paths: string[]): Promise<void> {
+  if (!isTauri()) return;
+  await invoke("remove_part_files", { paths });
+}
+
+/** Gives `to` the modified (and on Windows / macOS created) date of `from`. */
+export async function copyFileDates(from: string, to: string): Promise<void> {
+  if (!isTauri()) return;
+  await invoke("copy_file_dates", { from, to });
+}
+
 export async function removeTempFiles(paths: string[]): Promise<void> {
   if (!isTauri()) return;
   await invoke("remove_temp_files", { paths });

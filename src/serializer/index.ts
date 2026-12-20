@@ -22,6 +22,7 @@ import { getEncoderSchema, isParamVisible, withDefaults } from "../nodes/defs/en
 import { findPad, getPads, HDR10PLUS_IN, parseInputPad, typeRelativeIndex } from "../nodes/defs";
 import { isMp4Family, needsExplicitFormat, resolveFormat } from "../validation/compat";
 import { FilterGraphBuilder, type FrameSource, type Label } from "./filtergraph";
+import { partFilePath, writesPartFile } from "../model/partFile";
 
 export interface StreamJob {
   muxerId: string;
@@ -51,8 +52,9 @@ export interface SerializeResult {
   /**
    * Output files in command order; `streams` are their mapped streams in -map order (ffmpeg's #file:index).
    * An Output with HDR10+ streams is written to `tempPath`; the job then injects the metadata and writes `path`.
+   * With `partFiles`, `partPath` is where `path` is written first (by ffmpeg, or by the HDR10+ remux); the job renames it.
    */
-  outputs: { nodeId: string; path: string; tempPath?: string; streams: StreamJob[] }[];
+  outputs: { nodeId: string; path: string; tempPath?: string; partPath?: string; streams: StreamJob[] }[];
   /** Expected output duration in seconds, for progress display. */
   durationSec?: number;
 }
@@ -104,6 +106,8 @@ export interface SerializeOptions {
    * write HDR10+ Outputs to their real path. Not for running.
    */
   instanceIds?: boolean;
+  /** For jobs: Outputs that write one ordinary file are written to `<name>.part.<ext>` (`writesPartFile`). */
+  partFiles?: boolean;
 }
 
 export function serialize(input: Graph, opts: SerializeOptions = {}): SerializeResult {
@@ -327,8 +331,9 @@ export function serialize(input: Graph, opts: SerializeOptions = {}): SerializeR
     for (const kv of m.data.metadata) {
       if (kv.key.trim()) outArgs.push("-metadata", `${kv.key.trim()}=${kv.value}`);
     }
-    outArgs.push(tempPath ?? m.data.path.trim());
-    outputs.push({ nodeId: m.id, path: m.data.path.trim(), ...(tempPath ? { tempPath } : {}), streams: mapped });
+    const partPath = opts.partFiles && !opts.instanceIds && writesPartFile(m.data, fmt) ? partFilePath(m.data.path.trim()) : undefined;
+    outArgs.push(tempPath ?? partPath ?? m.data.path.trim());
+    outputs.push({ nodeId: m.id, path: m.data.path.trim(), ...(tempPath ? { tempPath } : {}), ...(partPath ? { partPath } : {}), streams: mapped });
     if (mine.filter((j) => j.source.kind === "encode").length > 0) {
       const encoders = mine.flatMap((j) => (j.source.kind === "encode" ? [j.source.encoderId] : []));
       const shared = encoders.filter((id) => jobs.some((o) => o.muxerId !== m.id && o.source.kind === "encode" && o.source.encoderId === id));

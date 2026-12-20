@@ -29,6 +29,19 @@ export function outputSourceInput(g: G, m: GNode<MuxerNodeData>): GNode<InputNod
   return e && inputOf(g, slotSource(g, e).node);
 }
 
+/**
+ * The file an Output takes its dates from (`keepDates`): the Input behind slot #0, or, when that
+ * stream comes from a generator, the first slot that leads to an Input file. Undefined: none.
+ * Image sequence patterns don't count.
+ */
+export function dateSourcePath(g: G, m: GNode<MuxerNodeData>): string | undefined {
+  for (const e of slotEdges(g, m)) {
+    const p = inputOf(g, slotSource(g, e).node)?.data.path.trim();
+    if (p && !isSequencePattern(p)) return p;
+  }
+  return undefined;
+}
+
 /** "shot_%04d.exr" → "shot", "movie.mp4" → "movie". */
 function stemOf(name: string): string {
   const dot = name.lastIndexOf(".");

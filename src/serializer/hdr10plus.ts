@@ -338,7 +338,7 @@ export function hdr10plusPlan(g: Graph, ser: SerializeResult): Hdr10PlusPlan {
     }
     if (needsExplicitFormat(m.data)) args.push("-f", m.data.format);
     if (m.data.faststart && isMp4Family(resolveFormat(m.data))) args.push("-movflags", "+faststart");
-    args.push(o.path);
+    args.push(o.partPath ?? o.path);
     plan.outputs.push({ muxerId: o.nodeId, finalPath: o.path, tempPath: o.tempPath, streams: steps, remuxArgs: args });
     plan.tempFiles.push(o.tempPath);
   }

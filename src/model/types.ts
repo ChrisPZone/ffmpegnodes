@@ -288,6 +288,10 @@ export interface MuxerNodeData {
   shortest?: boolean;
   /** false: never replace an existing file (a run asks, a batch skips the file). Unset = overwrite. */
   overwrite?: boolean;
+  /** false: a job writes the final file directly. Unset = write `<name>.part.<ext>` and rename it on success (model/partFile.ts). */
+  partFile?: boolean;
+  /** Give the written file the modified / created dates of the source file (the Input behind slot #0, see `dateSourcePath`). */
+  keepDates?: boolean;
   /** Left out of the command, together with nodes that only feed it (see model/active.ts). */
   disabled?: boolean;
   /** Image sequences: number of the first file (-start_number); "" = 1. */

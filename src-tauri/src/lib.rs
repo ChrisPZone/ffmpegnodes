@@ -3,6 +3,7 @@ mod exr;
 mod ffmpeg;
 mod hdr10plus;
 mod letterbox;
+mod outputs;
 mod path_env;
 mod preview;
 
@@ -47,6 +48,9 @@ pub fn run() {
             hdr10plus::hdr10plus_encode,
             hdr10plus::hdr10plus_inject,
             hdr10plus::remove_temp_files,
+            outputs::finish_part_file,
+            outputs::remove_part_files,
+            outputs::copy_file_dates,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
