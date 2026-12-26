@@ -64,6 +64,8 @@ export interface StreamInfo {
   width?: number;
   height?: number;
   pix_fmt?: string;
+  /** Pixel aspect ratio, e.g. "64:45"; "0:1" or missing when unknown. */
+  sample_aspect_ratio?: string;
   /** ffprobe field order: progressive, tt, bb, tb, bt. */
   field_order?: string;
   r_frame_rate?: string;

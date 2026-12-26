@@ -8,6 +8,8 @@ export interface VideoFormat {
   media: "video";
   width?: number;
   height?: number;
+  /** Pixel aspect ratio; unset for square pixels or when unknown. */
+  sar?: number;
   /** Software pixel format (for GPU frames: the surface's sw_format). */
   pix_fmt?: string;
   fps?: number;
@@ -37,6 +39,16 @@ export function parseRate(r?: string): number | undefined {
   return Number.isFinite(v) && v > 0 ? Math.round(v * 1000) / 1000 : undefined;
 }
 
+/** A pixel aspect ratio for VideoFormat.sar: unset when square, unknown or invalid. */
+export const cleanSar = (v?: number): number | undefined => (v !== undefined && Number.isFinite(v) && v > 0 && v !== 1 ? v : undefined);
+
+/** "64:45", "16/9" or "1.5" as a number. */
+export function parseRatio(r?: string): number | undefined {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(?:[:/]\s*(\d+(?:\.\d+)?)\s*)?$/.exec(r ?? "");
+  const v = m ? Number(m[1]) / Number(m[2] ?? 1) : NaN;
+  return Number.isFinite(v) && v > 0 ? v : undefined;
+}
+
 export function formatFromStream(s: StreamInfo): StreamFormat {
   switch (s.codec_type) {
     case "video":
@@ -44,6 +56,7 @@ export function formatFromStream(s: StreamInfo): StreamFormat {
         media: "video",
         width: s.width,
         height: s.height,
+        sar: cleanSar(parseRatio(s.sample_aspect_ratio)),
         pix_fmt: s.pix_fmt,
         fps: parseRate(s.avg_frame_rate) ?? parseRate(s.r_frame_rate),
       };

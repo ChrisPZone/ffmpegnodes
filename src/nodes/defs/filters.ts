@@ -1,6 +1,6 @@
 // Hand-written definitions for the common filters. The long tail will come from a generic
 // filter node generated from `ffmpeg -filters` / `ffmpeg -h filter=<name>`.
-import type { AudioFormat, HwApi, StreamFormat, VideoFormat } from "../../model/format";
+import { type AudioFormat, type HwApi, type StreamFormat, type VideoFormat, cleanSar, parseRatio } from "../../model/format";
 import type { PadDef, ParamDef, ParamValues } from "../../model/types";
 import { escapeFilterGraph, escapeOptionValue } from "../../serializer/escape";
 import { FIT_PARAMS, RESET_SAR_PARAM, SCALE_MODE_PARAM, fitOptions, fitSettings, fitSize, isFit, sizeOnly } from "./scaleFit";
@@ -122,12 +122,23 @@ function scaleBuild(ffName: string, kind: "box" | "expr", others: string[]): Non
   };
 }
 
-/** A Scale node's output size: Fit mode, or w/h with -1/-n (anamorphic input is taken as square pixels). */
-function scaledSize(f: VideoFormat, p: ParamValues, kind: "box" | "expr"): { width?: number; height?: number } {
-  if (isFit(p)) return f.width && f.height ? fitSize(fitSettings(p), kind, f.width, f.height) : {};
+/** A Scale node's output size and pixel aspect: Fit mode, or w/h with -1/-n. */
+function scaledSize(f: VideoFormat, p: ParamValues): Pick<VideoFormat, "width" | "height" | "sar"> {
+  if (isFit(p)) {
+    if (!f.width || !f.height) return { width: undefined, height: undefined, sar: undefined };
+    const size = fitSize(fitSettings(p), f.width, f.height, f.sar);
+    return { ...size, sar: p.reset_sar === true ? undefined : scaledSar(f, size) };
+  }
   const w = num(p.w);
   const h = num(p.h);
-  return { width: scaleDim(w, h, f.width, f.height), height: scaleDim(h, w, f.height, f.width) };
+  const size = { width: scaleDim(w, h, f.width, f.height), height: scaleDim(h, w, f.height, f.width) };
+  return { ...size, sar: scaledSar(f, size) };
+}
+
+/** scale keeps the display aspect ratio, so the pixel aspect takes up the difference. */
+function scaledSar(f: VideoFormat, out: { width?: number; height?: number }): number | undefined {
+  if (!f.width || !f.height || !out.width || !out.height) return undefined;
+  return cleanSar(((out.height * f.width) / (out.width * f.height)) * (f.sar ?? 1));
 }
 
 /** scale's -1/-n semantics: keep aspect ratio, rounded to a multiple of n. */
@@ -208,7 +219,7 @@ export const FILTERS: FilterDef[] = [
     build: scaleBuild("scale", "box", ["reset_sar", "flags", "in_color_matrix", "in_range"]),
     transform: ([i], p) => {
       const f = asVideo(i);
-      return [{ ...f, ...scaledSize(f, p, "box") }];
+      return [{ ...f, ...scaledSize(f, p) }];
     },
   },
   {
@@ -293,7 +304,7 @@ export const FILTERS: FilterDef[] = [
     outputs: () => [vOut()],
     transform: ([i]) => {
       const f = asVideo(i);
-      return [{ ...f, width: f.height, height: f.width }];
+      return [{ ...f, width: f.height, height: f.width, sar: f.sar && 1 / f.sar }];
     },
   },
   {
@@ -356,6 +367,12 @@ export const FILTERS: FilterDef[] = [
     inputs: () => [vIn()],
     outputs: () => [vOut()],
     build: (p, args) => args(p.mode === "dar" ? "setdar" : "setsar"),
+    transform: ([i], p) => {
+      const f = asVideo(i);
+      const r = parseRatio(String(p.r ?? ""));
+      const dar = p.mode === "dar";
+      return [{ ...f, sar: cleanSar(!dar ? r : r && f.width && f.height ? (r * f.height) / f.width : undefined) }];
+    },
   },
   // ------------------------------------------------------------ video: time
   {
@@ -785,7 +802,7 @@ export const FILTERS: FilterDef[] = [
       return [
         {
           ...f,
-          ...scaledSize(f, p, "box"),
+          ...scaledSize(f, p),
           pix_fmt: p.format ? String(p.format) : f.pix_fmt,
           hw: "cuda",
         },
@@ -854,7 +871,7 @@ export const FILTERS: FilterDef[] = [
     transform: ([i], p) => {
       const f = asVideo(i);
       const turn = !["reversal", "hflip", "vflip"].includes(String(p.dir));
-      return [{ ...f, width: turn ? f.height : f.width, height: turn ? f.width : f.height, hw: "cuda" }];
+      return [{ ...f, width: turn ? f.height : f.width, height: turn ? f.width : f.height, sar: turn ? f.sar && 1 / f.sar : f.sar, hw: "cuda" }];
     },
   },
   {
@@ -901,7 +918,8 @@ export const FILTERS: FilterDef[] = [
     build: scaleBuild("scale_vulkan", "expr", ["scaler"]),
     transform: ([i], p) => {
       const f = asVideo(i);
-      return [{ ...f, ...scaledSize(f, p, "expr"), hw: "vulkan" }];
+      // unlike the other two, scale_vulkan passes the pixel aspect on unchanged
+      return [{ ...f, ...scaledSize(f, p), sar: f.sar, hw: "vulkan" }];
     },
   },
   {

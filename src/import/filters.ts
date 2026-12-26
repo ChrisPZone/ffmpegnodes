@@ -101,7 +101,10 @@ function assignCurated(def: FilterDef, combo: ParamValues, args: FgArg[]): Param
   return params;
 }
 
-const FIT_OPTIONS = new Set(["w", "h", "width", "height", "force_original_aspect_ratio", "force_divisible_by"]);
+const FIT_OPTIONS = new Set(["w", "h", "force_original_aspect_ratio", "force_divisible_by"]);
+
+/** The Scale nodes write w / h; ffmpeg also takes width / height. */
+const SIZE_ALIAS: Record<string, string> = { width: "w", height: "h" };
 
 /**
  * A Scale node in Fit mode that renders exactly this filter: the limits are tried from the
@@ -109,14 +112,16 @@ const FIT_OPTIONS = new Set(["w", "h", "width", "height", "force_original_aspect
  */
 function fitFilter(def: FilterDef, f: FgFilter, positional: string[], want: Map<string, string> | undefined): FilterNodeData | undefined {
   if (!want || !def.params.some((p) => p.name === "mode")) return undefined;
-  const w = want.get("w") ?? want.get("width");
-  const h = want.get("h") ?? want.get("height");
+  const w = want.get("w");
+  const h = want.get("h");
   if (!w || !h || !(/\b(iw|ih)\b/.test(w + h) || want.has("force_original_aspect_ratio"))) return undefined;
   const nums = [...new Set([...`${w} ${h}`.matchAll(/\d+/g)].map((m) => Number(m[0])))].filter((n) => n >= 16);
   if (!nums.length || nums.length > 4) return undefined;
   const rest = f.args.filter((a, k) => (a.key === undefined ? k >= 2 : !FIT_OPTIONS.has(a.key)));
   const base = assignCurated(def, {}, rest);
   if (!base) return undefined;
+  // w / h are not written in Fit mode: keep their defaults for a switch back to Width × height
+  for (const p of def.params) if (p.name === "w" || p.name === "h") base[p.name] = p.default;
   const long = Math.max(...nums);
   for (const short of ["", ...nums.filter((n) => n < long).map(String)])
     for (const divisible of ["2", "1", "4", "8", "16"])
@@ -129,8 +134,9 @@ function fitFilter(def: FilterDef, f: FgFilter, positional: string[], want: Map<
 }
 
 /** A curated node that renders exactly this filter, if there is one. */
-export function curatedFilter(f: FgFilter): FilterNodeData | undefined {
+export function curatedFilter(filter: FgFilter): FilterNodeData | undefined {
   for (const def of FILTERS) {
+    const f = def.params.some((p) => p.name === "long") ? { ...filter, args: filter.args.map((a) => (a.key && SIZE_ALIAS[a.key] ? { ...a, key: SIZE_ALIAS[a.key] } : a)) } : filter;
     if (def.id === "letterbox" || (def.ffName !== f.name && !def.build)) continue;
     const positional = def.params.filter((p) => p.positional && !p.ui).map((p) => p.name);
     const want = byName(f.args, positional);

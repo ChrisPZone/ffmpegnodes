@@ -81,8 +81,8 @@ describe("filtergraph parser", () => {
   it("maps every curated filter back to itself", () => {
     for (const def of FILTERS) {
       // letterbox is crop with detection; number knobs that only drive `build` can't be read back
-      if (def.id === "letterbox" || def.params.some((p) => p.ui && p.type !== "enum")) continue;
       const params = defaultParams(def.params);
+      if (def.id === "letterbox" || def.params.some((p) => p.ui && p.type !== "enum" && (!p.visibleIf || p.visibleIf(params)))) continue;
       const text = filterText(def, params);
       const g = parseFiltergraph(text);
       if (g.filters.length !== 1) continue; // short chains (trim + setpts) come back as several filters
@@ -102,6 +102,7 @@ describe("Scale Fit mode import", () => {
     { long: 1280, divisible: "1", upscale: true },
     { long: 1920, short: "1080" },
     { long: 1920, short: "1080", divisible: "16", upscale: true },
+    { long: 1920, short: "1080", divisible: "16" },
   ];
   for (const id of ["scale", "scale_cuda", "scale_vulkan"]) {
     it(`reads ${id} Fit back`, () => {
@@ -119,6 +120,20 @@ describe("Scale Fit mode import", () => {
   it("reads a hand-written Fit with quotes and other options", () => {
     const f = parseFiltergraph("scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos").filters[0];
     expect(curatedFilter(f)).toMatchObject({ defId: "scale", params: { mode: "fit", long: 1280, short: "", upscale: false, divisible: "2", flags: "lanczos" } });
+  });
+
+  it("reads width / height and keeps the width × height fields", () => {
+    const [named, back] = ["scale=width=640:height=-2", "scale=width='min(1280,iw)':height='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"].map(
+      (t) => curatedFilter(parseFiltergraph(t).filters[0]),
+    );
+    expect(named).toMatchObject({ defId: "scale", params: { mode: "size", w: "640", h: "-2" } });
+    expect(back).toMatchObject({ defId: "scale", params: { mode: "fit", long: 1280, w: "1920", h: "-2" } });
+  });
+
+  it("reads square pixels back", () => {
+    const def = FILTERS.find((d) => d.id === "scale")!;
+    const text = filterText(def, { ...defaultParams(def.params), mode: "fit", short: "1080", reset_sar: true });
+    expect(curatedFilter(parseFiltergraph(text).filters[0])).toMatchObject({ defId: "scale", params: { mode: "fit", long: 1920, short: "1080", reset_sar: true } });
   });
 
   it("leaves other expressions to the width × height mode or a generic node", () => {

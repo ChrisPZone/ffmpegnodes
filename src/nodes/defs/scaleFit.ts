@@ -49,7 +49,7 @@ export const FIT_PARAMS: FilterParamDef[] = [
     ui: true,
     visibleIf: isFit,
     options: [{ value: "1", label: "1 (any size)" }, { value: "2", label: "2 (4:2:0 video)" }, { value: "4" }, { value: "8" }, { value: "16" }],
-    description: "Width and height are rounded down to a multiple of this. Most encoders need 2.",
+    description: "Width and height become a multiple of this, never above the limits. Most encoders need 2.",
   },
 ];
 
@@ -68,6 +68,8 @@ export interface FitSettings {
   short: number;
   upscale: boolean;
   divisible: number;
+  /** reset_sar: fit the displayed size (width × SAR), not the stored one. */
+  square: boolean;
 }
 
 export function fitSettings(p: ParamValues): FitSettings {
@@ -75,69 +77,47 @@ export function fitSettings(p: ParamValues): FitSettings {
   const s = Math.round(Number(String(p.short ?? "").trim() || NaN));
   const short = Number.isFinite(s) && s > 0 ? Math.min(s, long) : long;
   const n = Number(p.divisible);
-  return { long, short, upscale: p.upscale === true, divisible: [1, 2, 4, 8, 16].includes(n) ? n : 2 };
+  return { long, short, upscale: p.upscale === true, divisible: [1, 2, 4, 8, 16].includes(n) ? n : 2, square: p.reset_sar === true };
 }
 
 /**
- * The `w=…:h=…` options, escaped for both filtergraph levels. "box" (scale, scale_cuda): a box of at
- * most the source size, filled with force_original_aspect_ratio=decrease. "expr" (scale_vulkan,
- * which has no such option): the side that binds is set, the other is -n.
+ * The `w=…:h=…` options, escaped for both filtergraph levels: a box of at most the source size.
+ * "box" (scale, scale_cuda) fills it with force_original_aspect_ratio=decrease. "expr" writes the
+ * same calculation out for scale_vulkan, which has no such option; its -n would round up past the box.
  */
 export function fitOptions(s: FitSettings, kind: "box" | "expr"): string {
-  const { long: L, short: S, upscale, divisible: n } = s;
+  const { long: L, short: S, upscale, divisible: n, square } = s;
   const esc = (v: string) => escapeFilterGraph(escapeOptionValue(v));
-  const land = "gte(iw,ih)";
-  if (kind === "box") {
-    const lw = S === L ? `${L}` : `if(${land},${L},${S})`;
-    const lh = S === L ? `${L}` : `if(${land},${S},${L})`;
-    const w = upscale ? lw : `min(${lw},iw)`;
-    const h = upscale ? lh : `min(${lh},ih)`;
-    return `w=${esc(w)}:h=${esc(h)}:force_original_aspect_ratio=decrease${n > 1 ? `:force_divisible_by=${n}` : ""}`;
-  }
-  const edge = (lim: string, dim: string) => {
-    const v = upscale ? lim : `min(${lim},${dim})`;
-    return n > 1 ? `trunc(${v}/${n})*${n}` : v;
-  };
-  const bw = S === L ? land : `if(${land},gte(iw*${S},ih*${L}),lt(ih*${S},iw*${L}))`;
+  const land = square ? "gte(iw*sar,ih)" : "gte(iw,ih)";
   const lw = S === L ? `${L}` : `if(${land},${L},${S})`;
   const lh = S === L ? `${L}` : `if(${land},${S},${L})`;
-  const w = `if(${bw},${edge(lw, "iw")},-${n})`;
-  const h = `if(${bw},-${n},${edge(lh, "ih")})`;
-  return `w=${esc(w)}:h=${esc(h)}`;
+  const w = upscale ? lw : `min(${lw},${square ? "round(iw*sar)" : "iw"})`;
+  const h = upscale ? lh : `min(${lh},ih)`;
+  if (kind === "box") return `w=${esc(w)}:h=${esc(h)}:force_original_aspect_ratio=decrease${n > 1 ? `:force_divisible_by=${n}` : ""}`;
+  // the side that follows from the other one, rounded to the nearest multiple but never past the box
+  const side = (own: string, other: string, ratio: string) =>
+    n > 1 ? `min(round(${other}*${ratio}/${n}),trunc(${own}/${n}))*${n}` : `min(round(${other}*${ratio}),${own})`;
+  return `w=${esc(side(w, h, "iw/ih"))}:h=${esc(side(h, w, "ih/iw"))}`;
 }
 
 /** ffmpeg's av_rescale(a, b, c): a·b/c rounded to the nearest, halves away from zero. */
 const rescale = (a: number, b: number, c: number) => Math.floor((a * b + Math.floor(c / 2)) / c);
 
 /**
- * The output size ffmpeg gives for a W×H input (square pixels), following
- * ff_scale_eval_dimensions / ff_scale_adjust_dimensions.
+ * The output size ffmpeg gives for a W×H input with pixel aspect `sar`, following
+ * ff_scale_eval_dimensions / ff_scale_adjust_dimensions (also for the "expr" options).
  */
-export function fitSize(s: FitSettings, kind: "box" | "expr", W: number, H: number): { width: number; height: number } {
-  const { long: L, upscale, divisible: n } = s;
-  const S = Math.min(s.short, L);
-  const land = W >= H;
+export function fitSize(s: FitSettings, W: number, H: number, sar = 1): { width: number; height: number } {
+  const { long: L, short: S, upscale, divisible: n } = s;
+  const adj = s.square ? sar : 1;
+  const land = W * adj >= H;
   const lw = land ? L : S;
   const lh = land ? S : L;
-  if (kind === "box") {
-    let w = upscale ? lw : Math.min(W, lw);
-    let h = upscale ? lh : Math.min(H, lh);
-    const tw = rescale(h, W, H * n) * n;
-    const th = rescale(w, H, W * n) * n;
-    w = Math.min(tw, w);
-    h = Math.min(th, h);
-    if (n > 1) {
-      w = Math.floor(w / n) * n;
-      h = Math.floor(h / n) * n;
-    }
-    return { width: w, height: h };
-  }
-  const bw = land ? W * S >= H * L : H * S < W * L;
-  const edge = (lim: number, dim: number) => Math.floor((upscale ? lim : Math.min(lim, dim)) / n) * n;
-  if (bw) {
-    const w = edge(lw, W);
-    return { width: w, height: rescale(w, H, W * n) * n };
-  }
-  const h = edge(lh, H);
-  return { width: rescale(h, W, H * n) * n, height: h };
+  const w = upscale ? lw : Math.min(lw, Math.round(W * adj));
+  const h = upscale ? lh : Math.min(lh, H);
+  // ffmpeg cuts width × SAR (× n) to an integer
+  const tw = rescale(h, Math.trunc(W * adj), H * n) * n;
+  const th = rescale(w, H, Math.trunc(W * adj * n)) * n;
+  const down = (v: number) => Math.floor(v / n) * n;
+  return { width: down(Math.min(tw, w)), height: down(Math.min(th, h)) };
 }
