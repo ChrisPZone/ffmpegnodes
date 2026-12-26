@@ -7,4 +7,4 @@
 - [ ] `pnpm typecheck` and `pnpm test` pass (and `cargo test` for Rust changes)
 - [ ] UI changes checked in the browser preview, console free of errors
 - [ ] Edited files use LF line endings
-- [ ] CLAUDE.md updated if an architecture rule, convention or workflow changed
+- [ ] CLAUDE.md or `.claude/rules/` updated if an architecture rule, convention or workflow changed

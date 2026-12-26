@@ -3,7 +3,7 @@
 //
 //   pnpm release:prep 0.10.0
 //
-// Then commit, push main and push the tag vX.Y.Z (see CLAUDE.md).
+// Then commit, push main and push the tag vX.Y.Z (see .claude/rules/tooling.md).
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
