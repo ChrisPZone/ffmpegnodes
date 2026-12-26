@@ -7,11 +7,13 @@
 
 **Build ffmpeg commands as node graphs!**
 
-Wire up inputs, filters, encoders and outputs, or paste an ffmpeg command to edit it visually. ffmpegnodes builds a single ffmpeg command from the graph, checks it for problems, previews frames anywhere in it, and runs it with live progress: on one file or a whole batch, on the CPU or the GPU.
+> Wire up inputs, filters, encoders and outputs, or paste an ffmpeg command to edit it visually. ffmpegnodes builds a single ffmpeg command from the graph, checks it for problems, previews frames anywhere in it, and runs it with live progress: on one file or a whole batch, on the CPU or the GPU.
+
+Video tutorials: https://github.com/ChrisPZone/ffmpegnodes/wiki
 
 - Multiple inputs and outputs, stream copy, per-stream language, title and disposition
 - Stream Selectors: pick streams by rule (language, channels, forced/SDH …), so one graph works for many source files; one selector can pick several streams and repeat its chain for each
-- Batch: run one graph over many files or patterns like `X:\videos\*.mkv`, spread over several NVIDIA GPUs
+- Batch: run one graph over many files or patterns like `D:\videos\**\*.mkv`, spread over several NVIDIA GPUs
 - 500+ filter nodes: a curated set with friendly settings, plus every filter in your ffmpeg build
 - Encoder presets: x264, x265, SVT-AV1, VP9, ProRes, NVIDIA NVENC and Vulkan (H.264, HEVC, AV1); AAC, Opus, MP3, AC-3/E-AC-3, FLAC, ALAC and PCM
 - One parameters node can feed many encoders, e.g. five audio tracks with the same settings
