@@ -1,0 +1,1656 @@
+{
+  "app": "ffmpegnodes",
+  "version": 1,
+  "nodes": [
+    {
+      "id": "input",
+      "position": {
+        "x": 0,
+        "y": 1280
+      },
+      "data": {
+        "kind": "input",
+        "path": "",
+        "options": {
+          "ss": "",
+          "t": "",
+          "hwaccel": "",
+          "hwaccel_device": "",
+          "gpuFrames": "auto",
+          "threads": "",
+          "r": "",
+          "framerate": "",
+          "start_number": "",
+          "start_number_range": "",
+          "pattern_type": "",
+          "loop": "",
+          "exr_layer": ""
+        }
+      }
+    },
+    {
+      "id": "sel-video",
+      "position": {
+        "x": 330,
+        "y": 1180
+      },
+      "data": {
+        "kind": "selector",
+        "media": "video",
+        "languages": "",
+        "minChannels": 0,
+        "targetChannels": 0,
+        "skipCommentary": false,
+        "excludeTitle": "",
+        "forced": "skip",
+        "hearingImpaired": "any",
+        "take": "one",
+        "max": 0,
+        "nth": 0,
+        "required": true
+      }
+    },
+    {
+      "id": "sel-audio",
+      "position": {
+        "x": 330,
+        "y": 2960
+      },
+      "data": {
+        "kind": "selector",
+        "media": "audio",
+        "languages": "",
+        "minChannels": 0,
+        "targetChannels": 2,
+        "skipCommentary": true,
+        "excludeTitle": "",
+        "forced": "skip",
+        "hearingImpaired": "any",
+        "take": "one",
+        "max": 0,
+        "nth": 0,
+        "required": false
+      }
+    },
+    {
+      "id": "scale-1080p",
+      "position": {
+        "x": 660,
+        "y": 960
+      },
+      "data": {
+        "kind": "filter",
+        "defId": "scale",
+        "params": {
+          "mode": "fit",
+          "w": "1920",
+          "h": "-2",
+          "long": 1920,
+          "short": "1080",
+          "upscale": false,
+          "divisible": "2",
+          "reset_sar": true,
+          "flags": "lanczos",
+          "in_color_matrix": "",
+          "in_range": ""
+        }
+      }
+    },
+    {
+      "id": "scale-720p",
+      "position": {
+        "x": 660,
+        "y": 1240
+      },
+      "data": {
+        "kind": "filter",
+        "defId": "scale",
+        "params": {
+          "mode": "fit",
+          "w": "1920",
+          "h": "-2",
+          "long": 1280,
+          "short": "720",
+          "upscale": false,
+          "divisible": "2",
+          "reset_sar": true,
+          "flags": "lanczos",
+          "in_color_matrix": "",
+          "in_range": ""
+        }
+      }
+    },
+    {
+      "id": "scale-480p",
+      "position": {
+        "x": 660,
+        "y": 1520
+      },
+      "data": {
+        "kind": "filter",
+        "defId": "scale",
+        "params": {
+          "mode": "fit",
+          "w": "1920",
+          "h": "-2",
+          "long": 854,
+          "short": "480",
+          "upscale": false,
+          "divisible": "2",
+          "reset_sar": true,
+          "flags": "lanczos",
+          "in_color_matrix": "",
+          "in_range": ""
+        }
+      }
+    },
+    {
+      "id": "params-h264",
+      "position": {
+        "x": 1010,
+        "y": 210
+      },
+      "data": {
+        "kind": "encparams",
+        "media": "video",
+        "codec": "libx264",
+        "params": {
+          "rc": "crf",
+          "crf": 22,
+          "b": "5M",
+          "maxrate": "",
+          "bufsize": "",
+          "preset": "slow",
+          "tune": "",
+          "profile": "high",
+          "level": "4.2",
+          "pix_fmt": "yuv420p",
+          "params": ""
+        },
+        "extra": []
+      }
+    },
+    {
+      "id": "enc-h264-1080p",
+      "position": {
+        "x": 1330,
+        "y": 0
+      },
+      "data": {
+        "kind": "encoder",
+        "media": "video"
+      }
+    },
+    {
+      "id": "out-1080p-h264-mp4",
+      "position": {
+        "x": 1640,
+        "y": 0
+      },
+      "data": {
+        "kind": "muxer",
+        "path": "",
+        "autoName": {
+          "dir": "",
+          "prefix": "",
+          "suffix": "-1080p-h264",
+          "ext": "mp4"
+        },
+        "format": "auto",
+        "faststart": true,
+        "metadata": [],
+        "slots": [
+          {
+            "id": "s0",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s1",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s2",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          }
+        ],
+        "nextSlot": 3
+      }
+    },
+    {
+      "id": "enc-h264-720p",
+      "position": {
+        "x": 1330,
+        "y": 210
+      },
+      "data": {
+        "kind": "encoder",
+        "media": "video"
+      }
+    },
+    {
+      "id": "out-720p-h264-mp4",
+      "position": {
+        "x": 1640,
+        "y": 210
+      },
+      "data": {
+        "kind": "muxer",
+        "path": "",
+        "autoName": {
+          "dir": "",
+          "prefix": "",
+          "suffix": "-720p-h264",
+          "ext": "mp4"
+        },
+        "format": "auto",
+        "faststart": true,
+        "metadata": [],
+        "slots": [
+          {
+            "id": "s0",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s1",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s2",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          }
+        ],
+        "nextSlot": 3
+      }
+    },
+    {
+      "id": "enc-h264-480p",
+      "position": {
+        "x": 1330,
+        "y": 420
+      },
+      "data": {
+        "kind": "encoder",
+        "media": "video"
+      }
+    },
+    {
+      "id": "out-480p-h264-mp4",
+      "position": {
+        "x": 1640,
+        "y": 420
+      },
+      "data": {
+        "kind": "muxer",
+        "path": "",
+        "autoName": {
+          "dir": "",
+          "prefix": "",
+          "suffix": "-480p-h264",
+          "ext": "mp4"
+        },
+        "format": "auto",
+        "faststart": true,
+        "metadata": [],
+        "slots": [
+          {
+            "id": "s0",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s1",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s2",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          }
+        ],
+        "nextSlot": 3
+      }
+    },
+    {
+      "id": "params-hevc",
+      "position": {
+        "x": 1010,
+        "y": 900
+      },
+      "data": {
+        "kind": "encparams",
+        "media": "video",
+        "codec": "libx265",
+        "params": {
+          "rc": "crf",
+          "crf": 24,
+          "b": "5M",
+          "maxrate": "",
+          "bufsize": "",
+          "preset": "medium",
+          "tune": "",
+          "profile": "main",
+          "level": "",
+          "pix_fmt": "yuv420p",
+          "params": ""
+        },
+        "extra": []
+      }
+    },
+    {
+      "id": "enc-hevc-1080p",
+      "position": {
+        "x": 1330,
+        "y": 690
+      },
+      "data": {
+        "kind": "encoder",
+        "media": "video"
+      }
+    },
+    {
+      "id": "out-1080p-hevc-mp4",
+      "position": {
+        "x": 1640,
+        "y": 690
+      },
+      "data": {
+        "kind": "muxer",
+        "path": "",
+        "autoName": {
+          "dir": "",
+          "prefix": "",
+          "suffix": "-1080p-hevc",
+          "ext": "mp4"
+        },
+        "format": "auto",
+        "faststart": true,
+        "metadata": [],
+        "slots": [
+          {
+            "id": "s0",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": "hvc1"
+          },
+          {
+            "id": "s1",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s2",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          }
+        ],
+        "nextSlot": 3
+      }
+    },
+    {
+      "id": "enc-hevc-720p",
+      "position": {
+        "x": 1330,
+        "y": 900
+      },
+      "data": {
+        "kind": "encoder",
+        "media": "video"
+      }
+    },
+    {
+      "id": "out-720p-hevc-mp4",
+      "position": {
+        "x": 1640,
+        "y": 900
+      },
+      "data": {
+        "kind": "muxer",
+        "path": "",
+        "autoName": {
+          "dir": "",
+          "prefix": "",
+          "suffix": "-720p-hevc",
+          "ext": "mp4"
+        },
+        "format": "auto",
+        "faststart": true,
+        "metadata": [],
+        "slots": [
+          {
+            "id": "s0",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": "hvc1"
+          },
+          {
+            "id": "s1",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s2",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          }
+        ],
+        "nextSlot": 3
+      }
+    },
+    {
+      "id": "enc-hevc-480p",
+      "position": {
+        "x": 1330,
+        "y": 1110
+      },
+      "data": {
+        "kind": "encoder",
+        "media": "video"
+      }
+    },
+    {
+      "id": "out-480p-hevc-mp4",
+      "position": {
+        "x": 1640,
+        "y": 1110
+      },
+      "data": {
+        "kind": "muxer",
+        "path": "",
+        "autoName": {
+          "dir": "",
+          "prefix": "",
+          "suffix": "-480p-hevc",
+          "ext": "mp4"
+        },
+        "format": "auto",
+        "faststart": true,
+        "metadata": [],
+        "slots": [
+          {
+            "id": "s0",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": "hvc1"
+          },
+          {
+            "id": "s1",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s2",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          }
+        ],
+        "nextSlot": 3
+      }
+    },
+    {
+      "id": "params-vp9",
+      "position": {
+        "x": 1010,
+        "y": 1590
+      },
+      "data": {
+        "kind": "encparams",
+        "media": "video",
+        "codec": "libvpx-vp9",
+        "params": {
+          "rc": "crf",
+          "crf": 32,
+          "b": "3M",
+          "deadline": "good",
+          "cpu_used": "2",
+          "row_mt": true,
+          "g": "",
+          "pix_fmt": "yuv420p"
+        },
+        "extra": []
+      }
+    },
+    {
+      "id": "enc-vp9-1080p",
+      "position": {
+        "x": 1330,
+        "y": 1380
+      },
+      "data": {
+        "kind": "encoder",
+        "media": "video"
+      }
+    },
+    {
+      "id": "out-1080p-vp9-webm",
+      "position": {
+        "x": 1640,
+        "y": 1380
+      },
+      "data": {
+        "kind": "muxer",
+        "path": "",
+        "autoName": {
+          "dir": "",
+          "prefix": "",
+          "suffix": "-1080p-vp9",
+          "ext": "webm"
+        },
+        "format": "auto",
+        "faststart": true,
+        "metadata": [],
+        "slots": [
+          {
+            "id": "s0",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s1",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s2",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          }
+        ],
+        "nextSlot": 3
+      }
+    },
+    {
+      "id": "enc-vp9-720p",
+      "position": {
+        "x": 1330,
+        "y": 1590
+      },
+      "data": {
+        "kind": "encoder",
+        "media": "video"
+      }
+    },
+    {
+      "id": "out-720p-vp9-webm",
+      "position": {
+        "x": 1640,
+        "y": 1590
+      },
+      "data": {
+        "kind": "muxer",
+        "path": "",
+        "autoName": {
+          "dir": "",
+          "prefix": "",
+          "suffix": "-720p-vp9",
+          "ext": "webm"
+        },
+        "format": "auto",
+        "faststart": true,
+        "metadata": [],
+        "slots": [
+          {
+            "id": "s0",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s1",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s2",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          }
+        ],
+        "nextSlot": 3
+      }
+    },
+    {
+      "id": "enc-vp9-480p",
+      "position": {
+        "x": 1330,
+        "y": 1800
+      },
+      "data": {
+        "kind": "encoder",
+        "media": "video"
+      }
+    },
+    {
+      "id": "out-480p-vp9-webm",
+      "position": {
+        "x": 1640,
+        "y": 1800
+      },
+      "data": {
+        "kind": "muxer",
+        "path": "",
+        "autoName": {
+          "dir": "",
+          "prefix": "",
+          "suffix": "-480p-vp9",
+          "ext": "webm"
+        },
+        "format": "auto",
+        "faststart": true,
+        "metadata": [],
+        "slots": [
+          {
+            "id": "s0",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s1",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s2",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          }
+        ],
+        "nextSlot": 3
+      }
+    },
+    {
+      "id": "params-av1",
+      "position": {
+        "x": 1010,
+        "y": 2280
+      },
+      "data": {
+        "kind": "encparams",
+        "media": "video",
+        "codec": "libsvtav1",
+        "params": {
+          "rc": "crf",
+          "crf": 32,
+          "b": "3M",
+          "maxrate": "",
+          "preset": "6",
+          "tune": "",
+          "g": "",
+          "film_grain": 0,
+          "pix_fmt": "yuv420p",
+          "params": ""
+        },
+        "extra": []
+      }
+    },
+    {
+      "id": "enc-av1-1080p",
+      "position": {
+        "x": 1330,
+        "y": 2070
+      },
+      "data": {
+        "kind": "encoder",
+        "media": "video"
+      }
+    },
+    {
+      "id": "out-1080p-av1-mp4",
+      "position": {
+        "x": 1640,
+        "y": 2070
+      },
+      "data": {
+        "kind": "muxer",
+        "path": "",
+        "autoName": {
+          "dir": "",
+          "prefix": "",
+          "suffix": "-1080p-av1",
+          "ext": "mp4"
+        },
+        "format": "auto",
+        "faststart": true,
+        "metadata": [],
+        "slots": [
+          {
+            "id": "s0",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s1",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s2",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          }
+        ],
+        "nextSlot": 3
+      }
+    },
+    {
+      "id": "enc-av1-720p",
+      "position": {
+        "x": 1330,
+        "y": 2280
+      },
+      "data": {
+        "kind": "encoder",
+        "media": "video"
+      }
+    },
+    {
+      "id": "out-720p-av1-mp4",
+      "position": {
+        "x": 1640,
+        "y": 2280
+      },
+      "data": {
+        "kind": "muxer",
+        "path": "",
+        "autoName": {
+          "dir": "",
+          "prefix": "",
+          "suffix": "-720p-av1",
+          "ext": "mp4"
+        },
+        "format": "auto",
+        "faststart": true,
+        "metadata": [],
+        "slots": [
+          {
+            "id": "s0",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s1",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s2",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          }
+        ],
+        "nextSlot": 3
+      }
+    },
+    {
+      "id": "enc-av1-480p",
+      "position": {
+        "x": 1330,
+        "y": 2490
+      },
+      "data": {
+        "kind": "encoder",
+        "media": "video"
+      }
+    },
+    {
+      "id": "out-480p-av1-mp4",
+      "position": {
+        "x": 1640,
+        "y": 2490
+      },
+      "data": {
+        "kind": "muxer",
+        "path": "",
+        "autoName": {
+          "dir": "",
+          "prefix": "",
+          "suffix": "-480p-av1",
+          "ext": "mp4"
+        },
+        "format": "auto",
+        "faststart": true,
+        "metadata": [],
+        "slots": [
+          {
+            "id": "s0",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s1",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s2",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          }
+        ],
+        "nextSlot": 3
+      }
+    },
+    {
+      "id": "params-aac",
+      "position": {
+        "x": 1010,
+        "y": 2780
+      },
+      "data": {
+        "kind": "encparams",
+        "media": "audio",
+        "codec": "aac",
+        "params": {
+          "b": "160k",
+          "ar": "48000",
+          "ac": "2",
+          "profile": "auto"
+        },
+        "extra": []
+      }
+    },
+    {
+      "id": "enc-aac",
+      "position": {
+        "x": 1330,
+        "y": 2780
+      },
+      "data": {
+        "kind": "encoder",
+        "media": "audio"
+      }
+    },
+    {
+      "id": "out-audio-m4a",
+      "position": {
+        "x": 1640,
+        "y": 2780
+      },
+      "data": {
+        "kind": "muxer",
+        "path": "",
+        "autoName": {
+          "dir": "",
+          "prefix": "",
+          "suffix": "-audio",
+          "ext": "m4a"
+        },
+        "format": "auto",
+        "faststart": true,
+        "metadata": [],
+        "slots": [
+          {
+            "id": "s0",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s1",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          }
+        ],
+        "nextSlot": 2
+      }
+    },
+    {
+      "id": "params-opus",
+      "position": {
+        "x": 1010,
+        "y": 2990
+      },
+      "data": {
+        "kind": "encparams",
+        "media": "audio",
+        "codec": "libopus",
+        "params": {
+          "b": "128k",
+          "ar": "48000",
+          "ac": "2",
+          "vbr": "on",
+          "application": "audio",
+          "compression_level": 10
+        },
+        "extra": []
+      }
+    },
+    {
+      "id": "enc-opus",
+      "position": {
+        "x": 1330,
+        "y": 2990
+      },
+      "data": {
+        "kind": "encoder",
+        "media": "audio"
+      }
+    },
+    {
+      "id": "out-audio-webm",
+      "position": {
+        "x": 1640,
+        "y": 2990
+      },
+      "data": {
+        "kind": "muxer",
+        "path": "",
+        "autoName": {
+          "dir": "",
+          "prefix": "",
+          "suffix": "-audio",
+          "ext": "webm"
+        },
+        "format": "auto",
+        "faststart": true,
+        "metadata": [],
+        "slots": [
+          {
+            "id": "s0",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s1",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          }
+        ],
+        "nextSlot": 2
+      }
+    },
+    {
+      "id": "params-mp3",
+      "position": {
+        "x": 1010,
+        "y": 3200
+      },
+      "data": {
+        "kind": "encparams",
+        "media": "audio",
+        "codec": "libmp3lame",
+        "params": {
+          "rc": "vbr",
+          "q": "2",
+          "b": "320k",
+          "ar": "48000",
+          "ac": "2"
+        },
+        "extra": []
+      }
+    },
+    {
+      "id": "enc-mp3",
+      "position": {
+        "x": 1330,
+        "y": 3200
+      },
+      "data": {
+        "kind": "encoder",
+        "media": "audio"
+      }
+    },
+    {
+      "id": "out-audio-mp3",
+      "position": {
+        "x": 1640,
+        "y": 3200
+      },
+      "data": {
+        "kind": "muxer",
+        "path": "",
+        "autoName": {
+          "dir": "",
+          "prefix": "",
+          "suffix": "-audio",
+          "ext": "mp3"
+        },
+        "format": "auto",
+        "faststart": true,
+        "metadata": [],
+        "slots": [
+          {
+            "id": "s0",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s1",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          }
+        ],
+        "nextSlot": 2
+      }
+    },
+    {
+      "id": "thumb",
+      "position": {
+        "x": 660,
+        "y": -270
+      },
+      "data": {
+        "kind": "filter",
+        "defId": "thumbnail",
+        "params": {
+          "n": 100
+        }
+      }
+    },
+    {
+      "id": "params-jpg",
+      "position": {
+        "x": 1010,
+        "y": -270
+      },
+      "data": {
+        "kind": "encparams",
+        "media": "video",
+        "codec": "mjpeg",
+        "params": {
+          "q": 3,
+          "pix_fmt": "yuvj420p"
+        },
+        "extra": []
+      }
+    },
+    {
+      "id": "enc-poster",
+      "position": {
+        "x": 1330,
+        "y": -270
+      },
+      "data": {
+        "kind": "encoder",
+        "media": "video"
+      }
+    },
+    {
+      "id": "out-poster-jpg",
+      "position": {
+        "x": 1640,
+        "y": -270
+      },
+      "data": {
+        "kind": "muxer",
+        "path": "",
+        "autoName": {
+          "dir": "",
+          "prefix": "",
+          "suffix": "-poster",
+          "ext": "jpg"
+        },
+        "format": "auto",
+        "faststart": true,
+        "metadata": [],
+        "slots": [
+          {
+            "id": "s0",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          },
+          {
+            "id": "s1",
+            "language": "",
+            "title": "",
+            "disposition": "",
+            "tag": ""
+          }
+        ],
+        "nextSlot": 2,
+        "singleImage": true
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-input.streams-sel-video.src",
+      "source": "input",
+      "sourceHandle": "streams",
+      "target": "sel-video",
+      "targetHandle": "src"
+    },
+    {
+      "id": "e-input.streams-sel-audio.src",
+      "source": "input",
+      "sourceHandle": "streams",
+      "target": "sel-audio",
+      "targetHandle": "src"
+    },
+    {
+      "id": "e-sel-video.frames-scale-1080p.in",
+      "source": "sel-video",
+      "sourceHandle": "frames",
+      "target": "scale-1080p",
+      "targetHandle": "in"
+    },
+    {
+      "id": "e-sel-video.frames-scale-720p.in",
+      "source": "sel-video",
+      "sourceHandle": "frames",
+      "target": "scale-720p",
+      "targetHandle": "in"
+    },
+    {
+      "id": "e-sel-video.frames-scale-480p.in",
+      "source": "sel-video",
+      "sourceHandle": "frames",
+      "target": "scale-480p",
+      "targetHandle": "in"
+    },
+    {
+      "id": "e-params-h264.params-enc-h264-1080p.params",
+      "source": "params-h264",
+      "sourceHandle": "params",
+      "target": "enc-h264-1080p",
+      "targetHandle": "params"
+    },
+    {
+      "id": "e-scale-1080p.out-enc-h264-1080p.in",
+      "source": "scale-1080p",
+      "sourceHandle": "out",
+      "target": "enc-h264-1080p",
+      "targetHandle": "in"
+    },
+    {
+      "id": "e-enc-h264-1080p.out-out-1080p-h264-mp4.s0",
+      "source": "enc-h264-1080p",
+      "sourceHandle": "out",
+      "target": "out-1080p-h264-mp4",
+      "targetHandle": "s0"
+    },
+    {
+      "id": "e-enc-aac.out-out-1080p-h264-mp4.s1",
+      "source": "enc-aac",
+      "sourceHandle": "out",
+      "target": "out-1080p-h264-mp4",
+      "targetHandle": "s1"
+    },
+    {
+      "id": "e-params-h264.params-enc-h264-720p.params",
+      "source": "params-h264",
+      "sourceHandle": "params",
+      "target": "enc-h264-720p",
+      "targetHandle": "params"
+    },
+    {
+      "id": "e-scale-720p.out-enc-h264-720p.in",
+      "source": "scale-720p",
+      "sourceHandle": "out",
+      "target": "enc-h264-720p",
+      "targetHandle": "in"
+    },
+    {
+      "id": "e-enc-h264-720p.out-out-720p-h264-mp4.s0",
+      "source": "enc-h264-720p",
+      "sourceHandle": "out",
+      "target": "out-720p-h264-mp4",
+      "targetHandle": "s0"
+    },
+    {
+      "id": "e-enc-aac.out-out-720p-h264-mp4.s1",
+      "source": "enc-aac",
+      "sourceHandle": "out",
+      "target": "out-720p-h264-mp4",
+      "targetHandle": "s1"
+    },
+    {
+      "id": "e-params-h264.params-enc-h264-480p.params",
+      "source": "params-h264",
+      "sourceHandle": "params",
+      "target": "enc-h264-480p",
+      "targetHandle": "params"
+    },
+    {
+      "id": "e-scale-480p.out-enc-h264-480p.in",
+      "source": "scale-480p",
+      "sourceHandle": "out",
+      "target": "enc-h264-480p",
+      "targetHandle": "in"
+    },
+    {
+      "id": "e-enc-h264-480p.out-out-480p-h264-mp4.s0",
+      "source": "enc-h264-480p",
+      "sourceHandle": "out",
+      "target": "out-480p-h264-mp4",
+      "targetHandle": "s0"
+    },
+    {
+      "id": "e-enc-aac.out-out-480p-h264-mp4.s1",
+      "source": "enc-aac",
+      "sourceHandle": "out",
+      "target": "out-480p-h264-mp4",
+      "targetHandle": "s1"
+    },
+    {
+      "id": "e-params-hevc.params-enc-hevc-1080p.params",
+      "source": "params-hevc",
+      "sourceHandle": "params",
+      "target": "enc-hevc-1080p",
+      "targetHandle": "params"
+    },
+    {
+      "id": "e-scale-1080p.out-enc-hevc-1080p.in",
+      "source": "scale-1080p",
+      "sourceHandle": "out",
+      "target": "enc-hevc-1080p",
+      "targetHandle": "in"
+    },
+    {
+      "id": "e-enc-hevc-1080p.out-out-1080p-hevc-mp4.s0",
+      "source": "enc-hevc-1080p",
+      "sourceHandle": "out",
+      "target": "out-1080p-hevc-mp4",
+      "targetHandle": "s0"
+    },
+    {
+      "id": "e-enc-aac.out-out-1080p-hevc-mp4.s1",
+      "source": "enc-aac",
+      "sourceHandle": "out",
+      "target": "out-1080p-hevc-mp4",
+      "targetHandle": "s1"
+    },
+    {
+      "id": "e-params-hevc.params-enc-hevc-720p.params",
+      "source": "params-hevc",
+      "sourceHandle": "params",
+      "target": "enc-hevc-720p",
+      "targetHandle": "params"
+    },
+    {
+      "id": "e-scale-720p.out-enc-hevc-720p.in",
+      "source": "scale-720p",
+      "sourceHandle": "out",
+      "target": "enc-hevc-720p",
+      "targetHandle": "in"
+    },
+    {
+      "id": "e-enc-hevc-720p.out-out-720p-hevc-mp4.s0",
+      "source": "enc-hevc-720p",
+      "sourceHandle": "out",
+      "target": "out-720p-hevc-mp4",
+      "targetHandle": "s0"
+    },
+    {
+      "id": "e-enc-aac.out-out-720p-hevc-mp4.s1",
+      "source": "enc-aac",
+      "sourceHandle": "out",
+      "target": "out-720p-hevc-mp4",
+      "targetHandle": "s1"
+    },
+    {
+      "id": "e-params-hevc.params-enc-hevc-480p.params",
+      "source": "params-hevc",
+      "sourceHandle": "params",
+      "target": "enc-hevc-480p",
+      "targetHandle": "params"
+    },
+    {
+      "id": "e-scale-480p.out-enc-hevc-480p.in",
+      "source": "scale-480p",
+      "sourceHandle": "out",
+      "target": "enc-hevc-480p",
+      "targetHandle": "in"
+    },
+    {
+      "id": "e-enc-hevc-480p.out-out-480p-hevc-mp4.s0",
+      "source": "enc-hevc-480p",
+      "sourceHandle": "out",
+      "target": "out-480p-hevc-mp4",
+      "targetHandle": "s0"
+    },
+    {
+      "id": "e-enc-aac.out-out-480p-hevc-mp4.s1",
+      "source": "enc-aac",
+      "sourceHandle": "out",
+      "target": "out-480p-hevc-mp4",
+      "targetHandle": "s1"
+    },
+    {
+      "id": "e-params-vp9.params-enc-vp9-1080p.params",
+      "source": "params-vp9",
+      "sourceHandle": "params",
+      "target": "enc-vp9-1080p",
+      "targetHandle": "params"
+    },
+    {
+      "id": "e-scale-1080p.out-enc-vp9-1080p.in",
+      "source": "scale-1080p",
+      "sourceHandle": "out",
+      "target": "enc-vp9-1080p",
+      "targetHandle": "in"
+    },
+    {
+      "id": "e-enc-vp9-1080p.out-out-1080p-vp9-webm.s0",
+      "source": "enc-vp9-1080p",
+      "sourceHandle": "out",
+      "target": "out-1080p-vp9-webm",
+      "targetHandle": "s0"
+    },
+    {
+      "id": "e-enc-opus.out-out-1080p-vp9-webm.s1",
+      "source": "enc-opus",
+      "sourceHandle": "out",
+      "target": "out-1080p-vp9-webm",
+      "targetHandle": "s1"
+    },
+    {
+      "id": "e-params-vp9.params-enc-vp9-720p.params",
+      "source": "params-vp9",
+      "sourceHandle": "params",
+      "target": "enc-vp9-720p",
+      "targetHandle": "params"
+    },
+    {
+      "id": "e-scale-720p.out-enc-vp9-720p.in",
+      "source": "scale-720p",
+      "sourceHandle": "out",
+      "target": "enc-vp9-720p",
+      "targetHandle": "in"
+    },
+    {
+      "id": "e-enc-vp9-720p.out-out-720p-vp9-webm.s0",
+      "source": "enc-vp9-720p",
+      "sourceHandle": "out",
+      "target": "out-720p-vp9-webm",
+      "targetHandle": "s0"
+    },
+    {
+      "id": "e-enc-opus.out-out-720p-vp9-webm.s1",
+      "source": "enc-opus",
+      "sourceHandle": "out",
+      "target": "out-720p-vp9-webm",
+      "targetHandle": "s1"
+    },
+    {
+      "id": "e-params-vp9.params-enc-vp9-480p.params",
+      "source": "params-vp9",
+      "sourceHandle": "params",
+      "target": "enc-vp9-480p",
+      "targetHandle": "params"
+    },
+    {
+      "id": "e-scale-480p.out-enc-vp9-480p.in",
+      "source": "scale-480p",
+      "sourceHandle": "out",
+      "target": "enc-vp9-480p",
+      "targetHandle": "in"
+    },
+    {
+      "id": "e-enc-vp9-480p.out-out-480p-vp9-webm.s0",
+      "source": "enc-vp9-480p",
+      "sourceHandle": "out",
+      "target": "out-480p-vp9-webm",
+      "targetHandle": "s0"
+    },
+    {
+      "id": "e-enc-opus.out-out-480p-vp9-webm.s1",
+      "source": "enc-opus",
+      "sourceHandle": "out",
+      "target": "out-480p-vp9-webm",
+      "targetHandle": "s1"
+    },
+    {
+      "id": "e-params-av1.params-enc-av1-1080p.params",
+      "source": "params-av1",
+      "sourceHandle": "params",
+      "target": "enc-av1-1080p",
+      "targetHandle": "params"
+    },
+    {
+      "id": "e-scale-1080p.out-enc-av1-1080p.in",
+      "source": "scale-1080p",
+      "sourceHandle": "out",
+      "target": "enc-av1-1080p",
+      "targetHandle": "in"
+    },
+    {
+      "id": "e-enc-av1-1080p.out-out-1080p-av1-mp4.s0",
+      "source": "enc-av1-1080p",
+      "sourceHandle": "out",
+      "target": "out-1080p-av1-mp4",
+      "targetHandle": "s0"
+    },
+    {
+      "id": "e-enc-aac.out-out-1080p-av1-mp4.s1",
+      "source": "enc-aac",
+      "sourceHandle": "out",
+      "target": "out-1080p-av1-mp4",
+      "targetHandle": "s1"
+    },
+    {
+      "id": "e-params-av1.params-enc-av1-720p.params",
+      "source": "params-av1",
+      "sourceHandle": "params",
+      "target": "enc-av1-720p",
+      "targetHandle": "params"
+    },
+    {
+      "id": "e-scale-720p.out-enc-av1-720p.in",
+      "source": "scale-720p",
+      "sourceHandle": "out",
+      "target": "enc-av1-720p",
+      "targetHandle": "in"
+    },
+    {
+      "id": "e-enc-av1-720p.out-out-720p-av1-mp4.s0",
+      "source": "enc-av1-720p",
+      "sourceHandle": "out",
+      "target": "out-720p-av1-mp4",
+      "targetHandle": "s0"
+    },
+    {
+      "id": "e-enc-aac.out-out-720p-av1-mp4.s1",
+      "source": "enc-aac",
+      "sourceHandle": "out",
+      "target": "out-720p-av1-mp4",
+      "targetHandle": "s1"
+    },
+    {
+      "id": "e-params-av1.params-enc-av1-480p.params",
+      "source": "params-av1",
+      "sourceHandle": "params",
+      "target": "enc-av1-480p",
+      "targetHandle": "params"
+    },
+    {
+      "id": "e-scale-480p.out-enc-av1-480p.in",
+      "source": "scale-480p",
+      "sourceHandle": "out",
+      "target": "enc-av1-480p",
+      "targetHandle": "in"
+    },
+    {
+      "id": "e-enc-av1-480p.out-out-480p-av1-mp4.s0",
+      "source": "enc-av1-480p",
+      "sourceHandle": "out",
+      "target": "out-480p-av1-mp4",
+      "targetHandle": "s0"
+    },
+    {
+      "id": "e-enc-aac.out-out-480p-av1-mp4.s1",
+      "source": "enc-aac",
+      "sourceHandle": "out",
+      "target": "out-480p-av1-mp4",
+      "targetHandle": "s1"
+    },
+    {
+      "id": "e-params-aac.params-enc-aac.params",
+      "source": "params-aac",
+      "sourceHandle": "params",
+      "target": "enc-aac",
+      "targetHandle": "params"
+    },
+    {
+      "id": "e-sel-audio.frames-enc-aac.in",
+      "source": "sel-audio",
+      "sourceHandle": "frames",
+      "target": "enc-aac",
+      "targetHandle": "in"
+    },
+    {
+      "id": "e-enc-aac.out-out-audio-m4a.s0",
+      "source": "enc-aac",
+      "sourceHandle": "out",
+      "target": "out-audio-m4a",
+      "targetHandle": "s0"
+    },
+    {
+      "id": "e-params-opus.params-enc-opus.params",
+      "source": "params-opus",
+      "sourceHandle": "params",
+      "target": "enc-opus",
+      "targetHandle": "params"
+    },
+    {
+      "id": "e-sel-audio.frames-enc-opus.in",
+      "source": "sel-audio",
+      "sourceHandle": "frames",
+      "target": "enc-opus",
+      "targetHandle": "in"
+    },
+    {
+      "id": "e-enc-opus.out-out-audio-webm.s0",
+      "source": "enc-opus",
+      "sourceHandle": "out",
+      "target": "out-audio-webm",
+      "targetHandle": "s0"
+    },
+    {
+      "id": "e-params-mp3.params-enc-mp3.params",
+      "source": "params-mp3",
+      "sourceHandle": "params",
+      "target": "enc-mp3",
+      "targetHandle": "params"
+    },
+    {
+      "id": "e-sel-audio.frames-enc-mp3.in",
+      "source": "sel-audio",
+      "sourceHandle": "frames",
+      "target": "enc-mp3",
+      "targetHandle": "in"
+    },
+    {
+      "id": "e-enc-mp3.out-out-audio-mp3.s0",
+      "source": "enc-mp3",
+      "sourceHandle": "out",
+      "target": "out-audio-mp3",
+      "targetHandle": "s0"
+    },
+    {
+      "id": "e-scale-1080p.out-thumb.in",
+      "source": "scale-1080p",
+      "sourceHandle": "out",
+      "target": "thumb",
+      "targetHandle": "in"
+    },
+    {
+      "id": "e-params-jpg.params-enc-poster.params",
+      "source": "params-jpg",
+      "sourceHandle": "params",
+      "target": "enc-poster",
+      "targetHandle": "params"
+    },
+    {
+      "id": "e-thumb.out-enc-poster.in",
+      "source": "thumb",
+      "sourceHandle": "out",
+      "target": "enc-poster",
+      "targetHandle": "in"
+    },
+    {
+      "id": "e-enc-poster.out-out-poster-jpg.s0",
+      "source": "enc-poster",
+      "sourceHandle": "out",
+      "target": "out-poster-jpg",
+      "targetHandle": "s0"
+    }
+  ]
+}

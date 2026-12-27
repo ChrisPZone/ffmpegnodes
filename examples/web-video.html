@@ -1,0 +1,53 @@
+<!doctype html>
+<!--
+  Player page for the files of web-video.json. Open that graph in ffmpegnodes, pick "movie.mp4"
+  (or .mkv, .mov ...) as the Input, run it, and put this page next to the results.
+  Another file name: replace "movie-" below.
+
+  The browser takes the first <source> whose media query matches and whose type it can play,
+  so the most efficient codec comes first and H.264, which plays everywhere, last. The size is
+  chosen once, when the page loads. The levels in "codecs" cover up to 1080p60.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ffmpegnodes: web video example</title>
+  <style>
+    body { max-width: 1920px; margin: 0 auto; padding: 16px; font-family: system-ui, sans-serif; }
+    video { display: block; width: 100%; height: auto; max-height: 90vh; background: #000; }
+    audio { width: 100%; }
+  </style>
+</head>
+<body>
+  <!-- For a silent autoplaying background video, add: autoplay muted loop -->
+  <video controls playsinline preload="metadata" poster="movie-poster.jpg">
+    <!-- 1080p -->
+    <source src="movie-1080p-av1.mp4" media="(min-width: 1281px)" type='video/mp4; codecs="av01.0.09M.08, mp4a.40.2"'>
+    <source src="movie-1080p-hevc.mp4" media="(min-width: 1281px)" type='video/mp4; codecs="hvc1.1.6.L123.B0, mp4a.40.2"'>
+    <source src="movie-1080p-vp9.webm" media="(min-width: 1281px)" type='video/webm; codecs="vp09.00.41.08, opus"'>
+    <source src="movie-1080p-h264.mp4" media="(min-width: 1281px)" type='video/mp4; codecs="avc1.64002A, mp4a.40.2"'>
+
+    <!-- 720p -->
+    <source src="movie-720p-av1.mp4" media="(min-width: 855px)" type='video/mp4; codecs="av01.0.09M.08, mp4a.40.2"'>
+    <source src="movie-720p-hevc.mp4" media="(min-width: 855px)" type='video/mp4; codecs="hvc1.1.6.L123.B0, mp4a.40.2"'>
+    <source src="movie-720p-vp9.webm" media="(min-width: 855px)" type='video/webm; codecs="vp09.00.41.08, opus"'>
+    <source src="movie-720p-h264.mp4" media="(min-width: 855px)" type='video/mp4; codecs="avc1.64002A, mp4a.40.2"'>
+
+    <!-- 480p: everything narrower -->
+    <source src="movie-480p-av1.mp4" type='video/mp4; codecs="av01.0.09M.08, mp4a.40.2"'>
+    <source src="movie-480p-hevc.mp4" type='video/mp4; codecs="hvc1.1.6.L123.B0, mp4a.40.2"'>
+    <source src="movie-480p-vp9.webm" type='video/webm; codecs="vp09.00.41.08, opus"'>
+    <source src="movie-480p-h264.mp4" type='video/mp4; codecs="avc1.64002A, mp4a.40.2"'>
+
+    <a href="movie-720p-h264.mp4">Download the video</a>
+  </video>
+
+  <h2>Audio only</h2>
+  <audio controls preload="metadata">
+    <source src="movie-audio.webm" type='audio/webm; codecs="opus"'>
+    <source src="movie-audio.m4a" type='audio/mp4; codecs="mp4a.40.2"'>
+    <source src="movie-audio.mp3" type="audio/mpeg">
+  </audio>
+</body>
+</html>
