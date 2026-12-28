@@ -366,6 +366,42 @@ describe("mergeIntoGraph review cases", () => {
   });
 });
 
+describe("mergeIntoGraph adds an Output", () => {
+  const graph = () =>
+    make(
+      { in: input(), s: { ...newSelectorData("audio"), take: "one" }, big: filter("scale", { w: "1920", h: "-2" }), v: enc("video", "libx264", { crf: 22 }), a: enc("audio", "aac"), o: out(2, "C:/v/big.mp4"), o2: out(1, "C:/v/sound.m4a") },
+      ["in.streams>s.src", "in.f0>big.in", "big.out>v.in", "s.frames>a.in", "v.out>o.s0", "a.out>o.s1", "a.out>o2.s0"],
+    );
+  const added = (g: Graph, r: MergeResult) => r.graph.nodes.filter((n) => !g.nodes.some((x) => x.id === n.id)).map((n) => n.data.kind).sort();
+  const audio = (cmd: string) => /-map 0:\S+ -c:a:0 aac.*?(?= -movflags| '?C:)/.exec(cmd)![0];
+
+  it("which takes the encoder that makes its stream already", () => {
+    const g = graph();
+    const r = merge(g, (c) => `${c} -map 0:v -c:v copy ${audio(c)} C:/v/more.mkv`);
+    expect(added(g, r)).toEqual(["muxer"]);
+    expect(r.graph.edges.filter((e) => e.source === "a")).toHaveLength(3);
+  });
+
+  it("with its own encoder when the settings differ", () => {
+    const g = graph();
+    const r = merge(g, (c) => `${c} ${audio(c)} -ac:a:0 1 C:/v/more.mka`);
+    expect(added(g, r)).toEqual(["encoder", "encparams", "muxer"]);
+  });
+
+  it("with its own encoder when the frames differ", () => {
+    const g = graph();
+    const r = merge(g, (c) => `${c} -map 0:a:1 ${audio(c).replace(/^-map \S+ /, "")} C:/v/more.mka`);
+    expect(added(g, r)).toEqual(["encoder", "muxer"]);
+  });
+
+  it("twice with the same new stream", () => {
+    const g = graph();
+    const more = "-map 0:a:1 -c:a:0 libopus -b:a:0 96k";
+    const r = merge(g, (c) => `${c} ${more} C:/v/a.mka ${more} C:/v/b.mka`);
+    expect(added(g, r)).toEqual(["encoder", "encparams", "muxer", "muxer"]);
+  });
+});
+
 describe("any command into any graph", () => {
   const IN = "-i C:/v/in.mkv";
   const COMMANDS = [

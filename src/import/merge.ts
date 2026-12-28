@@ -782,17 +782,30 @@ class Merge {
     else todo.push(() => this.wire(n.from && this.locate(n.from, this.into(to.node, to.pad)), to.node, to.pad));
   }
 
-  /** Wires a stream of the new command that has no counterpart: its encoder and parameters are new nodes. */
+  /** Wires a stream of the new command that has no counterpart, from an encoder that makes it already or a new one. */
   private newStream(s: Stream, node: string, pad: string) {
     if (!s.enc) {
       if (s.from) this.wire(this.locate(s.from, this.into(node, pad)), node, pad);
       return;
     }
     const from = s.from && this.locate(s.from);
-    this.add(s.enc, this.next.data(s.enc));
-    this.wire(from, s.enc, "in");
-    this.wire({ node: this.paramsFor(this.next.data(s.params!), s.params!), pad: PARAMS_PAD }, s.enc, PARAMS_PAD);
-    this.wire({ node: s.enc, pad: "out" }, node, pad);
+    const params = this.paramsFor(this.next.data(s.params!), s.params!);
+    const known = from && this.encoderOf(from, params, node);
+    if (!known) {
+      this.add(s.enc, this.next.data(s.enc));
+      this.wire(from, s.enc, "in");
+      this.wire({ node: params, pad: PARAMS_PAD }, s.enc, PARAMS_PAD);
+    }
+    this.wire({ node: known ?? s.enc, pad: "out" }, node, pad);
+  }
+
+  /** An encoder that gets these frames and settings and can feed another Output too; not one that `node` takes already. */
+  private encoderOf(from: Loc, params: string, node: string): string | undefined {
+    const feeds = (id: string) => this.edges.some((e) => e.source === id && e.target === node);
+    return this.edges.find((e) => {
+      if (e.source !== from.node || (e.sourceHandle ?? "") !== from.pad || e.targetHandle !== "in") return false;
+      return this.nodes.get(e.target)?.data.kind === "encoder" && this.into(e.target, PARAMS_PAD)?.source === params && !feeds(e.target);
+    })?.target;
   }
 
   /** A parameters node with these settings: one the command already uses, or a new one. */
