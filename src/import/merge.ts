@@ -266,6 +266,7 @@ class Merge {
   run(): { graph: Graph; differences: string[] } {
     this.matchInputs();
     this.matchFilters();
+    this.joinRepeated();
     this.changeFilters();
     this.addFilters();
     this.wireFilters();
@@ -427,6 +428,44 @@ class Merge {
       for (const id of list) this.unitOfNext.set(id, u);
     }
     for (const u of this.units) if (!u.next) this.diffs.add(`filter ${ffName(this.base.data(u.base[0]))}`);
+  }
+
+  /**
+   * A command often repeats a filter for every Output (`[0:a]atempo=1.5[a0];[0:a]atempo=1.5[a1]`).
+   * New filters that do the same to the same source become one, or the graph's own filter that does
+   * it already, so the encoders behind them stay shared. Filters the graph has are never joined.
+   */
+  private joinRepeated() {
+    const key = (n: GNode<FilterNodeData>) => {
+      const from = getPads(n).inputs.map((p) => this.next.into(n.id, p.id));
+      // a filter without inputs makes its own frames: leave those as they are
+      if (!from.length || from.some((e) => !e)) return undefined;
+      return JSON.stringify([filterKey(n.data), from.map((e) => [e!.source, e!.sourceHandle])]);
+    };
+    const drawn = this.copies();
+    /** Only the end of a drawn node's filters can feed others, and not a copy of a for-each group. */
+    const canFeed = (id: string) => {
+      const u = this.unitOfNext.get(id);
+      return !u || (u.next!.at(-1) === id && drawn.get(drawnId(u.id))!.length === 1);
+    };
+    // joining one filter of a chain makes the ones behind it equal
+    for (let again = true; again; ) {
+      again = false;
+      const known = new Map<string, string>();
+      const filters = this.next.filters();
+      for (const n of [...filters.filter((f) => this.unitOfNext.has(f.id)), ...filters.filter((f) => !this.unitOfNext.has(f.id))]) {
+        const k = key(n);
+        if (!k || !canFeed(n.id)) continue;
+        const first = known.get(k);
+        if (!first) known.set(k, n.id);
+        else if (!this.unitOfNext.has(n.id)) {
+          for (const e of this.next.outOf(n.id)) e.source = first;
+          this.next.edges = this.next.edges.filter((e) => e.target !== n.id);
+          this.next.nodes.delete(n.id);
+          again = true;
+        }
+      }
+    }
   }
 
   private copies(): Map<string, Unit[]> {

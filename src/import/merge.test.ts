@@ -402,6 +402,61 @@ describe("mergeIntoGraph adds an Output", () => {
   });
 });
 
+describe("mergeIntoGraph with the same filter written once per Output", () => {
+  const paths = [1, 2, 3, 4].map((n) => `C:/v/${n}.mp4`);
+  /** Four Outputs with their own video encoder and one shared audio encoder. */
+  const graph = (more: Record<string, NodeData> = {}, audio = ["in.f1>a.in"]) =>
+    make(
+      { in: input(), a: enc("audio", "aac", { b: "192k" }), ...more, ...Object.fromEntries(paths.flatMap((p, i) => [[`v${i}`, enc("video", "libx264", { crf: 20 + i })], [`o${i}`, out(2, p)]])) },
+      [...audio, ...paths.flatMap((_, i) => [`in.f0>v${i}.in`, `v${i}.out>o${i}.s0`, `a.out>o${i}.s1`])],
+    );
+  /** Every Output's audio goes through `chain(k)`, written once per Output. */
+  const perOutput = (chain: (k: number) => string) => (c: string) => {
+    let k = 0;
+    const cmd = c.replace(/ -filter_complex (\S+|'[^']*')/, "").replace(/-map (0:a:0|["']?\[\w+\]["']?)(?= -c:a)/g, () => `-map '[t${k++}]'`);
+    expect(k).toBe(4);
+    return cmd.replace(/ -map /, ` -filter_complex '${paths.map((_, i) => `[0:a:0]${chain(i)}[t${i}]`).join(";")}' -map `);
+  };
+  const clean = (r: MergeResult) => {
+    expect(r.blocked).toBeUndefined();
+    expect(r.notes).toEqual([]);
+  };
+
+  it("adds it once and keeps the shared encoder", () => {
+    const g = graph();
+    const r = merge(g, perOutput(() => "atempo=1.5"), false);
+    clean(r);
+    expect(kinds(added(g, r))).toHaveLength(1);
+    expect(from(r.graph, "a", "in")).toBe(`${added(g, r)[0].id}.out0`);
+    expect(paths.map((_, i) => from(r.graph, `o${i}`, "s1"))).toEqual(paths.map(() => "a.out"));
+    expect(command(r.graph)).toContain("asplit=4");
+  });
+
+  it("adds a chain once", () => {
+    const g = graph();
+    const r = merge(g, perOutput(() => "atempo=1.5,volume=2"), false);
+    clean(r);
+    expect(added(g, r)).toHaveLength(2);
+    expect(command(r.graph).match(/atempo/g)).toHaveLength(1);
+  });
+
+  it("uses the graph's own filter when it is the same", () => {
+    const g = graph({ vol: filter("volume", { volume: "2" }) }, ["in.f1>vol.in", "vol.out>a.in"]);
+    const r = merge(g, perOutput((k) => (k ? "volume=2" : "volume@vol=2")), false);
+    clean(r);
+    expect(added(g, r)).toEqual([]);
+    expect(from(r.graph, "a", "in")).toBe("vol.out");
+  });
+
+  it("keeps filters apart that differ", () => {
+    const g = graph();
+    const r = merge(g, perOutput((k) => (k < 2 ? "atempo=1.5" : "atempo=2")), false);
+    clean(r);
+    expect(kinds(added(g, r)).filter((k) => k === "encoder")).toHaveLength(1);
+    expect(command(r.graph).match(/atempo/g)).toHaveLength(2);
+  });
+});
+
 describe("any command into any graph", () => {
   const IN = "-i C:/v/in.mkv";
   const COMMANDS = [
