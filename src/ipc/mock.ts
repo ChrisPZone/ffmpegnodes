@@ -1,4 +1,6 @@
 // Browser-only stand-in for the Rust backend. Probes are invented from the file extension.
+import { findCommand } from "../import/importCommand";
+import type { AiProtocol } from "../ai/providers";
 import type { Capabilities, ProbeResult, StreamInfo } from "../model/types";
 import { extOf, isSequencePattern } from "../model/sequence";
 import { EXT_FORMAT } from "../validation/compat";
@@ -148,6 +150,25 @@ export const mockBackend = {
     mockFrameCancels.get(key)?.();
     mockFrameCancels.delete(key);
   },
+  async aiHasToken(url: string) {
+    return mockTokens.has(new URL(url).origin);
+  },
+  async aiSetToken(url: string, token: string) {
+    const server = new URL(url).origin;
+    if (token.trim()) mockTokens.add(server);
+    else mockTokens.delete(server);
+    return true;
+  },
+  async aiRequest(id: string, _url: string, protocol: AiProtocol, body?: string) {
+    const cancelled = new Promise<never>((_, reject) => mockAiCancels.set(id, () => reject(new Error("cancelled"))));
+    await Promise.race([new Promise((r) => setTimeout(r, body?.includes("slow") ? 30000 : 900)), cancelled]);
+    mockAiCancels.delete(id);
+    return mockAi(protocol, body);
+  },
+  aiCancel(id: string) {
+    mockAiCancels.get(id)?.();
+    mockAiCancels.delete(id);
+  },
   async letterbox(width: number, height: number) {
     await new Promise((r) => setTimeout(r, 600));
     const bar = Math.round((height * 0.13) / 2) * 2; // 1080 → 140
@@ -289,6 +310,32 @@ export const mockBackend = {
     }
   },
 };
+
+const mockTokens = new Set<string>();
+const mockAiCancels = new Map<string, () => void>();
+
+/**
+ * Answers for "Ask AI…". Words in the last question try the other paths: "question" (no command),
+ * "wrong" (a bad command first, corrected when asked), "error" (HTTP 401), "slow" (30 s).
+ */
+function mockAi(protocol: AiProtocol, body?: string): { status: number; body: string } {
+  if (!body) return { status: 200, body: JSON.stringify({ data: [{ id: "mock-large" }, { id: "mock-small" }] }) };
+  const { messages } = JSON.parse(body) as { messages: { role: string; content: unknown }[] };
+  const user = messages.filter((m) => m.role === "user").map((m) => String(m.content));
+  const wish = user[user.length - 1].split("What I want: ").pop()!;
+  const given = findCommand(user[0].split("What I want: ")[0]);
+  const reply = (text: string) => ({
+    status: 200,
+    body: JSON.stringify(protocol === "anthropic" ? { content: [{ type: "text", text }], stop_reason: "end_turn" } : { choices: [{ message: { content: text }, finish_reason: "stop" }] }),
+  });
+  if (/error/.test(wish)) return { status: 401, body: JSON.stringify({ error: { message: "Invalid token (mock)" } }) };
+  if (/question/.test(wish)) return reply("Should the audio stay as it is, or become stereo? (mock)");
+  if (!given) return reply("This makes a small MP4. (mock)\n\n```\nffmpeg -i C:/videos/in.mkv -vf scale=1280:-2 -c:v libx264 -crf 23 -c:a aac out.mp4\n```");
+  if (/wrong/.test(wish)) return reply("Here it is. (mock)\n\n```\nffmpeg -c:v libx264\n```");
+  const crf = given.replace(/(-crf\S*) \S+/g, "$1 30");
+  const changed = crf === given ? given.replace(/ -i /, " -ss 5 -i ") : crf;
+  return reply(`${changed === crf ? "I raised the CRF to 30, so the file gets smaller." : "I skipped the first 5 seconds."} (mock)\n\n\`\`\`\n${changed}\n\`\`\``);
+}
 
 /** Fake "Output #0 ... Stream #0:0: Video: ..." stderr lines, from the -c:v / -c:a options and the last argument. */
 function mockOutputLog(args: string[]): string[] {

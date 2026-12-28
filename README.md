@@ -130,8 +130,14 @@ Video tutorials: https://github.com/ChrisPZone/ffmpegnodes/wiki
   - Set the real files in the dialog when the command uses placeholders like `input.mp4`.
   - Filters become their curated node when it writes the same filter text, otherwise a generic node. `split`, `hwupload` and `hwdownload` are left out, because ffmpegnodes adds them where they are needed.
   - Without `-map`, ffmpeg's own stream choice and default codecs are used.
-- **Copy for AI** (Command tab): copies the command, the streams of every input file and short instructions for an AI chat such as Claude or ChatGPT. Add what you want at the end, paste it into the chat, and paste the answer back with *Paste command…*. A whole answer can be pasted: the command is taken from its code block. The answer changes the nodes you have; selectors, layout and everything else the command doesn't show stay, and one undo brings the old graph back.
   - The dialog lists everything it leaves out or changes, e.g. muxer options that have no place on a node.
+- **Ask AI** (*Ask AI…* in the toolbar): describe a change in your own words, and an AI service you choose writes it into the graph. You see its answer and the list of changes first; nothing is applied or run by itself, and one undo brings the old graph back. In an empty graph it builds a new one.
+  - Set up the service once, there or in Settings: Anthropic, OpenAI, OpenRouter, a local server such as Ollama or LM Studio, or any other address with an OpenAI-compatible API. You need your own token (API key), and the service may charge for requests. Local servers usually need none.
+  - The token is stored in the system keychain (Windows Credential Manager, macOS Keychain, Secret Service on Linux) and only sent to the server it was entered for.
+  - *What is sent* shows the whole request: the command with its file paths, the streams of the input files, your ffmpeg version and hardware encoders, current problems, and after a failed job the end of its log, which you can leave out. The files themselves are never sent.
+  - When the AI's command can't be read or would bring new problems, it is sent back once to be corrected, which is a second request. The AI can also ask back; answer in the same window.
+  - For a local model, set a context length that fits the whole request (see *What is sent*). Small models often get ffmpeg options wrong.
+- **Copy for AI** (Command tab): copies the command, the streams of every input file and short instructions for an AI chat such as Claude or ChatGPT. Add what you want at the end, paste it into the chat, and paste the answer back with *Paste command…*. A whole answer can be pasted: the command is taken from its code block. The answer changes the nodes you have; selectors, layout and everything else the command doesn't show stay, and one undo brings the old graph back.
 - **Editing:**
   - **Quick-add:** press Tab or double-click the canvas, or drop a wire on empty space to add a node that is already connected.
   - **Duplicate:** Ctrl+D copies the selected nodes with their settings. Ctrl+Shift+D also copies their incoming wires.
@@ -210,7 +216,7 @@ cd src-tauri && cargo test
 | `src/nodes/ui/`, `src/inspector/`, `src/ui/` | React Flow nodes, Inspector panel, canvas, palette, quick-add, dock, toolbar |
 | `src/wizard/` | recode wizard: dialog and graph builder with column layout |
 | `src/import/` | pasted command → graph: shell tokenizer, filtergraph parser, option parser, graph builder |
-| `src/ai/` | the text *Copy for AI* puts on the clipboard |
+| `src/ai/` | *Ask AI…*: services and their APIs, checking and correcting the answer; the text *Copy for AI* and Ask AI send |
 | `src/gpu/` | "Switch to GPU…": maps CPU filters and encoder settings to CUDA and Vulkan |
 | `src/batch/` | batch runs: per-file preparation (probe, bars, sequence, EXR layer), GPU lanes, the queue |
 | `src/store/` | zustand store, duplicate, project files, autosave |

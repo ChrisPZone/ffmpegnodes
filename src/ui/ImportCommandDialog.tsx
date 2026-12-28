@@ -1,14 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as ipc from "../ipc/ffmpeg";
 import { filterHelpFor, newId, useGraph } from "../store/graph";
-import { importCommand, mergeCommand, readCommand, type ParsedCommand } from "../import/importCommand";
-import { hasInstanceNames, type ImportResult } from "../import/build";
-import type { MergeChange, MergeResult } from "../import/merge";
+import { readCommand, reviewCommand, type ParsedCommand, type Review } from "../import/importCommand";
+import { hasInstanceNames } from "../import/build";
+import { ChangeList, Notes, applyLabel, applyReview, reviewSize } from "./Review";
 
 const PLACEHOLDER = 'ffmpeg -i input.mp4 -vf "fps=1/5,scale=320:-2" -c:v libx264 thumbs.mp4';
-
-type Mode = "merge" | "add";
-type Result = ({ mode: "merge" } & MergeResult) | ({ mode: "add" } & ImportResult);
 
 /**
  * Paste an ffmpeg command. Its inputs, filters, encoders and outputs are added to the graph, or the
@@ -23,8 +20,8 @@ export function ImportCommandDialog({ onClose }: { onClose: () => void }) {
   const [outPaths, setOutPaths] = useState<Record<number, string>>({});
   const nodes = useGraph((s) => s.nodes);
   const edges = useGraph((s) => s.edges);
-  const [picked, setPicked] = useState<Mode>();
-  const [result, setResult] = useState<Result>();
+  const [picked, setPicked] = useState<Review["mode"]>();
+  const [result, setResult] = useState<Review>();
   const [failed, setFailed] = useState<string>();
   const [checking, setChecking] = useState(false);
   const run = useRef(0);
@@ -50,7 +47,7 @@ export function ImportCommandDialog({ onClose }: { onClose: () => void }) {
   // an answer to "Copy for AI": its filters carry the names of the graph's nodes
   const fromAi = useMemo(() => !!read.cmd && hasInstanceNames(read.cmd), [read]);
   const canMerge = nodes.some((n) => n.data.kind === "muxer");
-  const mode: Mode = canMerge ? (picked ?? (fromAi ? "merge" : "add")) : "add";
+  const mode: Review["mode"] = canMerge ? (picked ?? (fromAi ? "merge" : "add")) : "add";
 
   // probe the files and build the nodes a moment after the last change
   useEffect(() => {
@@ -61,10 +58,7 @@ export function ImportCommandDialog({ onClose }: { onClose: () => void }) {
     setChecking(true);
     const t = setTimeout(() => {
       const files = { probe: (path: string, args: string[]) => ipc.probeFile(path, settings, args), filterHelp: (name: string) => filterHelpFor(name, settings) };
-      const opts = { caps, existing: { nodes, edges }, newId };
-      const work: Promise<Result> =
-        mode === "merge" ? mergeCommand(cmd, files, opts).then((r) => ({ mode, ...r })) : importCommand(cmd, files, opts).then((r) => ({ mode, ...r }));
-      work
+      reviewCommand(mode, cmd, files, { caps, existing: { nodes, edges }, newId })
         .then((r) => id === run.current && setResult(r))
         .catch((e) => id === run.current && setFailed(String(e)))
         .finally(() => id === run.current && setChecking(false));
@@ -74,21 +68,11 @@ export function ImportCommandDialog({ onClose }: { onClose: () => void }) {
 
   const apply = () => {
     if (!result) return;
-    const st = useGraph.getState();
-    const warnings = result.notes.filter((x) => x.level !== "info").length;
-    const more = warnings ? `, ${warnings} warning${warnings === 1 ? "" : "s"}` : "";
-    if (result.mode === "merge") {
-      st.replaceGraph(result.graph);
-      st.showToast(`${count(result.changes.length, "node")} changed, added or removed${more}. Undo brings the old graph back.`);
-    } else {
-      st.insertGraph(result.graph);
-      st.showToast(`Added ${count(result.graph.nodes.length, "node")}${more}.`);
-    }
+    applyReview(result);
     onClose();
   };
 
-  const notes = result ? [...result.notes].sort((a, b) => rank(a.level) - rank(b.level)) : read.cmd?.notes ?? [];
-  const size = !result ? 0 : result.mode === "merge" ? result.changes.length : result.graph.nodes.length;
+  const size = reviewSize(result);
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -143,46 +127,15 @@ export function ImportCommandDialog({ onClose }: { onClose: () => void }) {
         {failed && <p className="error-text">{failed}</p>}
         {result?.mode === "merge" && result.blocked && <p className="error-text">{result.blocked} You can still add the command as new nodes.</p>}
         {result?.mode === "merge" && !result.blocked && !size && <p className="small">The graph already writes this command.</p>}
-        {result?.mode === "merge" && size > 0 && <Changes list={result.changes} />}
-        {notes.length > 0 && (
-          <ul className="import-notes small">
-            {notes.map((n, i) => (
-              <li key={i} className={n.level}>{n.text}</li>
-            ))}
-          </ul>
-        )}
+        {result?.mode === "merge" && size > 0 && <ChangeList list={result.changes} />}
+        <Notes notes={result?.notes ?? read.cmd?.notes ?? []} />
         <div className="row end">
           <button onClick={onClose}>Cancel</button>
           <button className="primary" disabled={!result || checking || size === 0} onClick={apply}>
-            {mode === "merge" ? "Apply changes" : size ? `Add ${count(size, "node")}` : "Add to graph"}
+            {applyLabel(mode, size)}
           </button>
         </div>
       </div>
     </div>
   );
 }
-
-const KINDS: Record<MergeChange["kind"], string> = { changed: "changed", added: "new", removed: "removed" };
-
-function Changes({ list }: { list: MergeChange[] }) {
-  return (
-    <ul className="change-list merge">
-      {list.map((c) => (
-        <li key={c.nodeId}>
-          <span className={`level ${c.kind}`}>{KINDS[c.kind]}</span>
-          <span>
-            <b>{c.title}</b>
-            {c.detail && <span className="detail"> {c.detail}</span>}
-          </span>
-          {c.lines.map((l, i) => (
-            <span key={i} className="note small">{l}</span>
-          ))}
-          {c.warning && <span className="note small warn">{c.warning}</span>}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
-const rank = (l: string) => (l === "error" ? 0 : l === "warning" ? 1 : 2);

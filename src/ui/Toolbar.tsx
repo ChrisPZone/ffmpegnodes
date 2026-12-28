@@ -11,6 +11,9 @@ import { deviceSummary } from "../model/devices";
 import { DEFAULT_ZOOM_STEP, ZOOM_STEP_RANGE } from "./wheelZoom";
 import { WizardDialog } from "../wizard/WizardDialog";
 import { ImportCommandDialog } from "./ImportCommandDialog";
+import { AskAiDialog } from "./AskAiDialog";
+import { AiSetupDialog } from "./AiSetupDialog";
+import { aiProvider, aiReady } from "../ai/providers";
 import { GpuDialog } from "./GpuDialog";
 import { RELEASES_URL } from "../ipc/updater";
 import { checkUpdates, installUpdate, useUpdates } from "./updates";
@@ -43,6 +46,7 @@ export function Toolbar() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [askOpen, setAskOpen] = useState(false);
   const [gpuOpen, setGpuOpen] = useState(false);
   const updates = useUpdates();
   const showUpdate = !missing && !settingsOpen && updates.update && updates.dismissed !== updates.update.version && updates.status !== "latest" && updates.status !== "checking";
@@ -105,6 +109,7 @@ export function Toolbar() {
       <button onClick={newProject}>New graph</button>
       <button onClick={() => setWizardOpen(true)} title="Build a recode graph for one file step by step">Wizard…</button>
       <button onClick={() => setImportOpen(true)} title="Turn an ffmpeg command into nodes, or change this graph to match it">Paste command…</button>
+      <button onClick={() => setAskOpen(true)} title="Describe a change and let your AI service write it into the graph">Ask AI…</button>
       <button onClick={() => setGpuOpen(true)} disabled={!graph.nodes.length} title="Move decoding, filters and encoding of this graph to CUDA or Vulkan">Switch to GPU…</button>
       <button onClick={open}>Open…</button>
       <button onClick={() => (projectPath ? save(projectPath) : saveAs())}>Save</button>
@@ -203,6 +208,7 @@ export function Toolbar() {
       </span>
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
       {gpuOpen && <GpuDialog onClose={() => setGpuOpen(false)} />}
+      {askOpen && <AskAiDialog onClose={() => setAskOpen(false)} />}
       {importOpen && <ImportCommandDialog onClose={() => setImportOpen(false)} />}
       {wizardOpen && (
         <WizardDialog
@@ -236,6 +242,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [ffprobePath, setFfprobe] = useState(settings.ffprobePath);
   const [parallel, setParallel] = useState(String(settings.batchParallel ?? 1));
   const [gpuLanes, setGpuLanes] = useState(settings.batchGpuLanes !== false);
+  const [aiOpen, setAiOpen] = useState(false);
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -276,6 +283,15 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
             <span>Spread over all NVIDIA GPUs</span>
           </label>
         </div>
+        <div className="settings-group">
+          <span className="field-label">Ask AI</span>
+          <div className="row">
+            <span className="small">{aiReady(settings.ai) ? `${aiProvider(settings.ai.provider).label} · ${settings.ai.model}` : "Not set up"}</span>
+            <span className="spacer" />
+            <button className="small" onClick={() => setAiOpen(true)}>Set up…</button>
+          </div>
+        </div>
+        {aiOpen && <AiSetupDialog onClose={() => setAiOpen(false)} />}
         <p className={capsError ? "error-text" : "muted small"}>
           {capsError ?? (caps ? `${caps.version} — ${caps.encoders.length} encoders, ${caps.muxers.length} muxers, ${caps.filters.length} filters` : "checking…")}
         </p>

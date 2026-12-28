@@ -16,17 +16,29 @@ export interface ImportIpc {
 }
 
 /**
- * The command inside a pasted AI answer: the first ``` code block with an ffmpeg line, from that
- * line on. Text without code blocks is returned as it is; a leading "$ " or "PS> " prompt is dropped.
+ * The command in an AI answer: the first ``` code block with an ffmpeg line, from that line on, or
+ * without code blocks a paragraph that starts with one (its first line and the lines continued with
+ * \, ` or ^; an explanation can follow right below). Undefined when the answer has none.
  */
-export function extractCommand(text: string): string {
-  const blocks = [...text.matchAll(/```[^\n]*\n([\s\S]*?)```/g)].map((m) => m[1]);
+export function findCommand(text: string): string | undefined {
+  const t = text.replace(/\r\n/g, "\n");
+  const blocks = [...t.matchAll(/```[^\n]*\n([\s\S]*?)```/g)].map((m) => m[1]);
   for (const b of blocks) {
     const lines = b.split("\n");
     const at = lines.findIndex(isCommandStart);
     if (at >= 0) return stripPrompt(lines.slice(at).join("\n"));
   }
-  return stripPrompt(text);
+  // prose can start with "ffmpeg", a command goes on with an option
+  const line = t.split(/\n\s*\n/).find((p) => isCommandStart(p.split("\n")[0]) && /ffmpeg(?:\.exe)?["']?\s+-/i.test(p.split("\n")[0]));
+  if (!line) return undefined;
+  const lines = line.split("\n");
+  const end = lines.findIndex((l) => !/[\\`^]\s*$/.test(l));
+  return stripPrompt(lines.slice(0, end < 0 ? undefined : end + 1).join("\n"));
+}
+
+/** Like findCommand, but text without code blocks is returned as it is; a leading "$ " or "PS> " prompt is dropped. */
+export function extractCommand(text: string): string {
+  return (/```/.test(text) ? findCommand(text) : undefined) ?? stripPrompt(text);
 }
 
 const isCommandStart = (line: string) => /^\s*(?:\$\s+|PS[^>]*>\s*)?&?\s*["']?(?:\S*[\\/])?ffmpeg(?:\.exe)?["']?(?:\s|$)/i.test(line);
@@ -99,4 +111,11 @@ export async function importCommand(cmd: ParsedCommand, ipc: ImportIpc, opts: Im
 export async function mergeCommand(cmd: ParsedCommand, ipc: ImportIpc, opts: ImportOptions & { existing: Graph }): Promise<MergeResult> {
   const ctx = await readContext(cmd, ipc, opts, graphFilterNames(opts.existing));
   return mergeIntoGraph(opts.existing, cmd, ctx, opts.newId);
+}
+
+/** What a command would do to the graph, for the review list: the graph merged with it, or the nodes to add. */
+export type Review = ({ mode: "merge" } & MergeResult) | ({ mode: "add" } & ImportResult);
+
+export async function reviewCommand(mode: Review["mode"], cmd: ParsedCommand, ipc: ImportIpc, opts: ImportOptions & { existing: Graph }): Promise<Review> {
+  return mode === "merge" ? { mode, ...(await mergeCommand(cmd, ipc, opts)) } : { mode, ...(await importCommand(cmd, ipc, opts)) };
 }

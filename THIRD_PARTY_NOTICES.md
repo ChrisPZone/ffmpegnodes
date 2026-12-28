@@ -20,4 +20,4 @@ The HDR10+ node encodes its metadata with the Rust crates `hdr10plus` (https://g
 
 ## Libraries
 
-The libraries the app is built with are under permissive licenses, mainly MIT and MIT OR Apache-2.0: React, @xyflow/react, zustand, Tauri and its plugins, and their dependencies. Their license texts ship with each package in `node_modules` and in the Rust crate sources.
+The libraries the app is built with are under permissive licenses, mainly MIT and MIT OR Apache-2.0: React, @xyflow/react, zustand, Tauri and its plugins, reqwest, rustls, tokio, keyring, and their dependencies. Their license texts ship with each package in `node_modules` and in the Rust crate sources.

@@ -49,6 +49,7 @@ Details live in `.claude/rules/*.md`. Each loads by itself when a file matching 
 - `selectors.md`: Stream Selectors, for-each groups, "Use selectors", the wizard's "Reusable" options.
 - `batch.md`: batch Inputs, per-file preparation, the queue, GPU lanes.
 - `command-import.md`: "Paste command…" and Copy for AI. A new serializer feature should be importable too.
+- `ask-ai.md`: "Ask AI…", the services, the token in the system keychain. The token never goes to the frontend's storage, a project file or a log.
 - `outputs.md`: automatic names, overwrite, `.part` files and file dates, image sequence outputs.
 - `inputs.md`: Remove letterbox, image sequence inputs, EXR layers. New demuxer or decoder options go in `inputDemuxArgs`, not in one caller.
 - `help-docs.md`: help popups and the bundled ffmpeg docs. Every curated filter and encoder param needs a docs entry or an explicit `doc`.

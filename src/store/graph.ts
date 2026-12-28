@@ -1,6 +1,7 @@
 import { addEdge, type Connection, type Edge, type EdgeChangeset, type Node, type NodeChangeset } from "@xyflow/react";
 import { create } from "zustand";
 import * as ipc from "../ipc/ffmpeg";
+import type { AiSettings } from "../ai/providers";
 import type { Settings } from "../ipc/ffmpeg";
 import { PROJECT_VERSION, type Capabilities, type FilterNodeData, type GNode, type GpuInfo, type Graph, type InputNodeData, type NodeData, type ParamValues, type ProjectFile, type QuickFix } from "../model/types";
 import { findPad, newEncoderParamsData, newInputData, newSelectorData, normalizeMuxerSlots, PARAMS_PAD } from "../nodes/defs";
@@ -168,6 +169,8 @@ interface State {
   setSettings: (s: Settings) => void;
   /** Changes only the canvas zoom step (no ffmpeg reload). */
   setZoomStep: (percent: number) => void;
+  /** Changes only the AI service (no ffmpeg reload). */
+  setAi: (ai: AiSettings) => void;
   /** Replaces the graph (New / Open / Wizard); an undo step unless `history` is false. */
   setGraph: (g: Graph, projectPath?: string, opts?: { history?: false }) => void;
   /** Puts a changed version of the same graph in place (positions and selection stay), as one undo step. */
@@ -551,6 +554,12 @@ export const useGraph = create<State>((set, get) => {
 
     setZoomStep: (zoomStep) => {
       const settings = { ...get().settings, zoomStep };
+      set({ settings });
+      saveSettings(settings);
+    },
+
+    setAi: (ai) => {
+      const settings = { ...get().settings, ai };
       set({ settings });
       saveSettings(settings);
     },

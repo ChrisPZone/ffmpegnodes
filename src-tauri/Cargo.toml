@@ -22,10 +22,21 @@ hdr10plus = { version = "2.1", features = ["json", "hevc"] }
 tauri-plugin-opener = "2"
 # batch lists: `*` / `?` / `**` patterns
 glob = "0.3"
+# Ask AI: the request, with the same TLS as the updater's
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+tokio = { version = "1", features = ["macros", "sync"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
+
+# Ask AI: the token in the system keychain. Linux talks to the Secret Service without libdbus.
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["async-secret-service", "tokio", "crypto-rust"] }
 
 # The HDR10+ frame measuring is per-pixel work: unoptimized it is about 12× slower, too slow
 # to keep up with ffmpeg under `pnpm tauri dev`. Dependencies stay at the dev default.

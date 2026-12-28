@@ -1,6 +1,6 @@
-// "Copy for AI": the text an AI chat needs to change the graph's command. Pure, so it can be tested.
-// The command comes from serialize(graph, { instanceIds: true }): every filter is named after its
-// node, and the answer is pasted back through "Paste command…".
+// The text an AI needs to change the graph's command, for "Copy for AI" and "Ask AI…". Pure, so it
+// can be tested. The command comes from serialize(graph, { instanceIds: true }): every filter is
+// named after its node, and the answer is merged back into the graph.
 import type { Capabilities, GNode, GpuInfo, Graph, InputNodeData, MuxerNodeData, StreamInfo } from "../model/types";
 import { formatCommand, type ShellFlavor } from "../serializer/shellQuote";
 
@@ -14,15 +14,30 @@ export interface AiPromptInput {
   flavor: ShellFlavor;
   caps?: Capabilities;
   gpus?: GpuInfo[];
+  /** Ask AI: what the user wants. Without it the text ends where they write it. */
+  request?: string;
+  /** Errors the graph has now. */
+  problems?: string[];
+  /** Last lines of a failed job. */
+  log?: string[];
 }
 
+const ONE_COMMAND = "- One command only: no pipes, no shell scripts, no -filter_complex_script.";
 const INSTRUCTIONS = [
   "I build ffmpeg commands in ffmpegnodes, a node editor. This is my current command, the streams of its input files and my setup.",
   "Please answer with one complete ffmpeg command in a code block, then explain your changes in a few lines.",
   "- Keep the input and output file paths.",
   "- Filters are named after their node, like scale@filter-1a. Keep the @ names on filters you keep or change; new filters get none.",
-  "- One command only: no pipes, no shell scripts, no -filter_complex_script.",
+  ONE_COMMAND,
 ];
+/** The graph has no command yet. */
+const NEW_INSTRUCTIONS = [
+  "I build ffmpeg commands in ffmpegnodes, a node editor. My graph has no command yet.",
+  "Please answer with one complete ffmpeg command in a code block, then explain it in a few lines.",
+  ONE_COMMAND,
+];
+/** Ask AI: the answer is read by the app, and the user can answer back. */
+const MAY_ASK = "- If you need to know something first, or no command is needed, answer without a command.";
 
 const HW_ENCODER = /_(nvenc|qsv|amf|videotoolbox|vaapi)$/;
 
@@ -97,6 +112,7 @@ export function aiPrompt(p: AiPromptInput): string {
     const n = p.graph.nodes.find((x) => x.id === id);
     return n?.data.kind === "input" ? [n as GNode<InputNodeData>] : [];
   });
+  if (!p.args.length) inputs.push(...p.graph.nodes.filter((n): n is GNode<InputNodeData> => n.data.kind === "input" && !!n.data.path.trim()));
   const hw = [...new Set((p.caps?.encoders ?? []).map((e) => e.name).filter((n) => HW_ENCODER.test(n)))];
   const version = p.caps?.version.replace(/\s+Copyright.*$/is, "").trim();
   const setup = [
@@ -107,20 +123,17 @@ export function aiPrompt(p: AiPromptInput): string {
   ];
   const hidden = hiddenParts(p.graph);
   return [
-    ...INSTRUCTIONS,
-    "",
-    "Command:",
-    "```",
-    formatCommand("ffmpeg", p.args, p.flavor),
-    "```",
-    "",
-    "Input files:",
-    ...inputs.flatMap((n, k) => inputLines(n, k)),
+    ...(p.args.length ? INSTRUCTIONS : NEW_INSTRUCTIONS),
+    ...(p.request === undefined ? [] : [MAY_ASK]),
+    ...(p.args.length ? ["", "Command:", "```", formatCommand("ffmpeg", p.args, p.flavor), "```"] : []),
+    ...(inputs.length ? ["", "Input files:", ...inputs.flatMap((n, k) => inputLines(n, k))] : []),
     "",
     "Setup:",
     ...setup.map((s) => `- ${s}`),
     ...(hidden.length ? ["", "Also in my graph, not visible in the command:", ...hidden.map((s) => `- ${s}`)] : []),
+    ...(p.problems?.length ? ["", "Problems ffmpegnodes reports now:", ...p.problems.map((s) => `- ${s}`)] : []),
+    ...(p.log?.length ? ["", "My last run failed. The end of its log:", "```", ...p.log, "```"] : []),
     "",
-    "What I want: ",
+    `What I want: ${p.request?.trim() ?? ""}`,
   ].join("\n");
 }

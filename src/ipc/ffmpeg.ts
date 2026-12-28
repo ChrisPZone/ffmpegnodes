@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import type { AiProtocol, AiSettings } from "../ai/providers";
 import type { ExrHeader } from "../model/exr";
 import type { Capabilities, GpuInfo, LetterboxOptions, LetterboxResult, ProbeResult } from "../model/types";
 import { mockBackend } from "./mock";
@@ -17,6 +18,8 @@ export interface Settings {
   batchParallel?: number;
   /** Batch: spread GPU graphs over every NVIDIA GPU, one lane each (default true). */
   batchGpuLanes?: boolean;
+  /** "Ask AI…": the service and model (the token is in the system keychain). */
+  ai?: AiSettings;
 }
 
 export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -257,6 +260,31 @@ export async function removeTempFiles(paths: string[]): Promise<void> {
 export async function cancelJob(jobId: string): Promise<void> {
   if (!isTauri()) return mockBackend.cancel(jobId);
   await invoke("cancel_job", { jobId });
+}
+
+// ---------------------------------------------------------------- Ask AI (src-tauri/src/ai.rs)
+// Rust adds the token of the server the request goes to; it can't be read back from here.
+
+export async function aiHasToken(url: string): Promise<boolean> {
+  if (!isTauri()) return mockBackend.aiHasToken(url);
+  return invoke<boolean>("ai_has_token", { url });
+}
+
+/** Stores the token for the server of `url`; an empty one removes it. False: only kept until the app closes. */
+export async function aiSetToken(url: string, token: string): Promise<boolean> {
+  if (!isTauri()) return mockBackend.aiSetToken(url, token);
+  return invoke<boolean>("ai_set_token", { url, token });
+}
+
+/** POST with a body, else GET. Rejects with "cancelled" after aiCancel(id). `token`: typed but not saved yet. */
+export async function aiRequest(id: string, url: string, protocol: AiProtocol, body?: string, token?: string): Promise<{ status: number; body: string }> {
+  if (!isTauri()) return mockBackend.aiRequest(id, url, protocol, body);
+  return invoke("ai_request", { id, url, protocol, body: body ?? null, token: token?.trim() || null });
+}
+
+export async function aiCancel(id: string): Promise<void> {
+  if (!isTauri()) return mockBackend.aiCancel(id);
+  await invoke("ai_cancel", { id });
 }
 
 /**

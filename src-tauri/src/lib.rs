@@ -1,3 +1,4 @@
+mod ai;
 mod batch;
 mod exr;
 mod ffmpeg;
@@ -25,6 +26,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(Jobs::default())
         .manage(preview::Previews::default())
+        .manage(ai::Ai::default())
         .invoke_handler(tauri::generate_handler![
             ffmpeg::get_capabilities,
             ffmpeg::ffprobe_version,
@@ -51,6 +53,10 @@ pub fn run() {
             outputs::finish_part_file,
             outputs::remove_part_files,
             outputs::copy_file_dates,
+            ai::ai_has_token,
+            ai::ai_set_token,
+            ai::ai_request,
+            ai::ai_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
