@@ -41,6 +41,18 @@ export interface ImportContext {
   caps?: Capabilities;
   /** The editor graph: Inputs with the same file and options are reused; the import goes below it. */
   existing?: Graph;
+  /** Every encoder keeps its own parameters node, for comparing two imports (import/merge.ts). */
+  separateParams?: boolean;
+}
+
+/** Which part of the command each node came from. */
+export interface ImportTrace {
+  /** Input node per -i. */
+  inputs: string[];
+  /** Output node per output file; its slots are in stream order. */
+  outputs: string[];
+  /** Filter node → its "@" name in the command. */
+  instances: Record<string, string>;
 }
 
 export interface ImportResult {
@@ -48,7 +60,11 @@ export interface ImportResult {
   notes: ImportNote[];
   /** Existing Inputs the import wires to. */
   reused: string[];
+  trace: ImportTrace;
 }
+
+/** Note on "@" names; a merge uses the names, so it leaves the note out. */
+export const NAMES_DROPPED = "Filter names after @ are left out.";
 
 type FrameMedia = "video" | "audio";
 interface Src {
@@ -156,6 +172,7 @@ export function buildImportGraph(cmd: ParsedCommand, ctx: ImportContext, newId: 
   const nodes: GNode[] = [];
   const edges: GEdge[] = [];
   const reused: string[] = [];
+  const trace: ImportTrace = { inputs: [], outputs: [], instances: {} };
   const add = (data: NodeData) => {
     const id = newId(data.kind);
     nodes.push({ id, position: { x: 0, y: 0 }, data });
@@ -277,7 +294,7 @@ export function buildImportGraph(cmd: ParsedCommand, ctx: ImportContext, newId: 
     const mediaGuess = (f: FgFilter): FrameMedia => (f.name.startsWith("a") && !["alphaextract", "alphamerge", "amplify", "atadenoise", "avgblur"].includes(f.name) ? "audio" : "video");
     fs.forEach((f, i) => {
       if (kind[i] !== "node") return;
-      if (f.instance) note("info", "Filter names after @ are left out.");
+      if (f.instance) note("info", NAMES_DROPPED);
       let data: FilterNodeData | undefined = crops.get(i) ?? curatedFilter(f);
       if (!data) {
         const g = genericFilter(f, {
@@ -291,6 +308,7 @@ export function buildImportGraph(cmd: ParsedCommand, ctx: ImportContext, newId: 
         data = g.data;
       }
       nodeOf[i] = add(data);
+      if (f.instance) trace.instances[nodeOf[i]!] = f.instance;
     });
     const padsOf = (i: number) => {
       const id = nodeOf[i];
@@ -512,6 +530,7 @@ export function buildImportGraph(cmd: ParsedCommand, ctx: ImportContext, newId: 
     const counters: Record<string, number> = {};
     const slots: MuxSlot[] = [];
     const muxId = newId("muxer");
+    trace.outputs.push(muxId);
     const encoded: { params: EncoderParamsNodeData; media: EncoderMedia; os: OutStream; codec: string; schema: ReturnType<typeof getEncoderSchema> }[] = [];
     const matches = (o: RawOpt, os: OutStream) => {
       const m = specMatches(o.spec, os);
@@ -647,10 +666,11 @@ export function buildImportGraph(cmd: ParsedCommand, ctx: ImportContext, newId: 
     if (!mappedLabels.has(label)) note("warning", `The filtergraph output [${label}] is not mapped to an output.`);
   }
 
+  trace.inputs = inputs.map((i) => i.id);
   dropRepeatedSar(nodes, edges);
-  shareEncoderParams(nodes, edges);
+  if (!ctx.separateParams) shareEncoderParams(nodes, edges);
   layout(nodes, edges, ctx.existing);
-  return { graph: { nodes, edges }, notes, reused };
+  return { graph: { nodes, edges }, notes, reused, trace };
 }
 
 /** Nodes that set the pixel aspect ratio back to their input's, with a setsar of their own. */

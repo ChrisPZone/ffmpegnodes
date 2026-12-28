@@ -46,7 +46,7 @@ export function GpuDialog({ onClose }: { onClose: () => void }) {
         </div>
         {missing && <p className="error-text">{api === "cuda" ? "No NVIDIA GPU found that ffmpeg can use." : "No Vulkan GPU found that ffmpeg can use."}</p>}
         {result.changes.length ? (
-          <ul className="gpu-changes">
+          <ul className="change-list">
             {result.changes.map((c) => (
               <li key={c.nodeId}>
                 <span className={`level ${c.level}`}>{LEVELS[c.level]}</span>

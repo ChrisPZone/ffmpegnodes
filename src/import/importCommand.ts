@@ -1,9 +1,10 @@
 // Pasted command → graph: tokenize and parse (sync, for the dialog), then probe the inputs and
 // read the help of generic filters (IPC injected, like batch/prepare.ts) and build the nodes.
-import type { Capabilities, FilterHelp, Graph, ProbeResult } from "../model/types";
+import type { Capabilities, FilterHelp, GNode, Graph, InputNodeData, ProbeResult } from "../model/types";
 import { inputDemuxArgs } from "../model/sequence";
 import { newInputData } from "../nodes/defs";
-import { buildImportGraph, commandFilterNames, type ImportResult } from "./build";
+import { buildImportGraph, commandFilterNames, type ImportContext, type ImportResult } from "./build";
+import { graphFilterNames, mergeIntoGraph, type MergeResult } from "./merge";
 import { parseArgs, type ParsedCommand } from "./parseArgs";
 import { tokenize } from "./tokenize";
 
@@ -46,14 +47,31 @@ function demuxArgs(cmd: ParsedCommand, k: number): string[] {
   return inputDemuxArgs(d.options, d.path);
 }
 
-export async function importCommand(cmd: ParsedCommand, ipc: ImportIpc, opts: { caps?: Capabilities; existing?: Graph; newId: (kind: string) => string }): Promise<ImportResult> {
+export interface ImportOptions {
+  caps?: Capabilities;
+  /** The editor graph. */
+  existing?: Graph;
+  newId: (kind: string) => string;
+}
+
+/** Probes of the inputs and the help of generic filters. Files the graph already read are not probed again. */
+async function readContext(cmd: ParsedCommand, ipc: ImportIpc, opts: Omit<ImportOptions, "newId">, moreFilters: string[] = []): Promise<ImportContext> {
   const probes: (ProbeResult | undefined)[] = [];
   const probeErrors: (string | undefined)[] = [];
   // curated filters fall back to a generic node when they don't fit, so every name may need its help
-  const names = commandFilterNames(cmd);
+  const names = [...new Set([...commandFilterNames(cmd), ...moreFilters])];
   const help: Record<string, FilterHelp | undefined> = {};
   await Promise.all([
     ...cmd.inputs.map(async (inp, k) => {
+      const args = JSON.stringify(demuxArgs(cmd, k));
+      const known = opts.existing?.nodes.find(
+        (n): n is GNode<InputNodeData> =>
+          n.data.kind === "input" && !!n.data.probe && n.data.path.trim() === inp.path.trim() && (n.data.probedPath ?? n.data.path).trim() === inp.path.trim() && JSON.stringify(inputDemuxArgs(n.data.options, n.data.path)) === args,
+      );
+      if (known) {
+        probes[k] = known.data.probe;
+        return;
+      }
       try {
         probes[k] = await ipc.probe(inp.path.trim(), demuxArgs(cmd, k));
       } catch (e) {
@@ -70,5 +88,15 @@ export async function importCommand(cmd: ParsedCommand, ipc: ImportIpc, opts: { 
       }
     }),
   ]);
-  return buildImportGraph(cmd, { probes, probeErrors, help, caps: opts.caps, existing: opts.existing }, opts.newId);
+  return { probes, probeErrors, help, caps: opts.caps };
+}
+
+export async function importCommand(cmd: ParsedCommand, ipc: ImportIpc, opts: ImportOptions): Promise<ImportResult> {
+  return buildImportGraph(cmd, { ...(await readContext(cmd, ipc, opts)), existing: opts.existing }, opts.newId);
+}
+
+/** Merges a command into the editor graph instead of adding it (import/merge.ts). */
+export async function mergeCommand(cmd: ParsedCommand, ipc: ImportIpc, opts: ImportOptions & { existing: Graph }): Promise<MergeResult> {
+  const ctx = await readContext(cmd, ipc, opts, graphFilterNames(opts.existing));
+  return mergeIntoGraph(opts.existing, cmd, ctx, opts.newId);
 }

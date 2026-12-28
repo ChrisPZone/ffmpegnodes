@@ -126,11 +126,11 @@ Video tutorials: https://github.com/ChrisPZone/ffmpegnodes/wiki
   4. Choose subtitle streams.
 
   The stream lists have All / None / Invert. *Reusable* on each step puts the streams behind Stream Selectors, so the graph also works with other files; reusable audio uses one selector that takes the best stream per ticked language through one chain, and reusable subtitles use one selector that copies every subtitle stream like the ticked ones. The wizard remembers this choice. It then builds the complete, wired graph in tidy columns: Input → (selectors →) filters → parameters → encoders → Output.
-- **Paste command** (*Paste command…* in the toolbar): paste an ffmpeg command, written for bash, PowerShell or cmd, line breaks included. Its inputs, filters, encoders and outputs are added below the current graph, wired and selected.
+- **Paste command** (*Paste command…* in the toolbar): paste an ffmpeg command, written for bash, PowerShell or cmd, line breaks included. Its inputs, filters, encoders and outputs are added below the current graph, wired and selected. Or choose *Change the graph to match*: only what the command does differently is changed, and you see the list of changes first.
   - Set the real files in the dialog when the command uses placeholders like `input.mp4`.
   - Filters become their curated node when it writes the same filter text, otherwise a generic node. `split`, `hwupload` and `hwdownload` are left out, because ffmpegnodes adds them where they are needed.
   - Without `-map`, ffmpeg's own stream choice and default codecs are used.
-- **Copy for AI** (Command tab): copies the command, the streams of every input file and short instructions for an AI chat such as Claude or ChatGPT. Add what you want at the end, paste it into the chat, and paste the answer back with *Paste command…*. A whole answer can be pasted: the command is taken from its code block.
+- **Copy for AI** (Command tab): copies the command, the streams of every input file and short instructions for an AI chat such as Claude or ChatGPT. Add what you want at the end, paste it into the chat, and paste the answer back with *Paste command…*. A whole answer can be pasted: the command is taken from its code block. The answer changes the nodes you have; selectors, layout and everything else the command doesn't show stay, and one undo brings the old graph back.
   - The dialog lists everything it leaves out or changes, e.g. muxer options that have no place on a node.
 - **Editing:**
   - **Quick-add:** press Tab or double-click the canvas, or drop a wire on empty space to add a node that is already connected.

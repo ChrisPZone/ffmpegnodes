@@ -104,7 +104,7 @@ export function Toolbar() {
       <button onClick={newWindow} title="Open another ffmpegnodes window with its own graph (Ctrl+Shift+N)">New window</button>
       <button onClick={newProject}>New graph</button>
       <button onClick={() => setWizardOpen(true)} title="Build a recode graph for one file step by step">Wizard…</button>
-      <button onClick={() => setImportOpen(true)} title="Turn an ffmpeg command into nodes, added to this graph">Paste command…</button>
+      <button onClick={() => setImportOpen(true)} title="Turn an ffmpeg command into nodes, or change this graph to match it">Paste command…</button>
       <button onClick={() => setGpuOpen(true)} disabled={!graph.nodes.length} title="Move decoding, filters and encoding of this graph to CUDA or Vulkan">Switch to GPU…</button>
       <button onClick={open}>Open…</button>
       <button onClick={() => (projectPath ? save(projectPath) : saveAs())}>Save</button>
