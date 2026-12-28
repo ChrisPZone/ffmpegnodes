@@ -1,7 +1,9 @@
+import { useReactFlow } from "@xyflow/react";
 import { useEffect, useState } from "react";
 import * as ipc from "../ipc/ffmpeg";
 import { parseProject, toProject, useGraph } from "../store/graph";
 import { useDerived } from "./derived";
+import { canvasMeasure } from "./canvasMeasure";
 import { startRun } from "./run";
 import { startBatch } from "./batch";
 import { batchInput } from "../batch/prepare";
@@ -27,6 +29,7 @@ export async function confirmDiscard(): Promise<boolean> {
 
 export function Toolbar() {
   const { ser, errors, graph } = useDerived();
+  const rf = useReactFlow();
   const allJobs = useGraph((s) => s.jobs);
   const jobs = allJobs.filter((j) => !j.batchId);
   const batches = useGraph((s) => s.batches);
@@ -118,6 +121,7 @@ export function Toolbar() {
       <span className="spacer" />
       <button onClick={() => useGraph.getState().undo()} disabled={!canUndo} title="Undo (Ctrl+Z)">Undo</button>
       <button onClick={() => useGraph.getState().redo()} disabled={!canRedo} title="Redo (Ctrl+Shift+Z or Ctrl+Y)">Redo</button>
+      <button onClick={() => useGraph.getState().arrangeNodes(canvasMeasure(rf))} disabled={!graph.nodes.length} title="Tidy up: put all nodes in columns from the Inputs to the Outputs">Arrange</button>
       <span className="spacer" />
       {(jobs.length > 0 || batches.length > 0) && (
         <div className="job-pills">

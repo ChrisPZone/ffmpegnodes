@@ -8,6 +8,7 @@ import { findPad, newEncoderParamsData, newInputData, newSelectorData, normalize
 import { parseFilterHelp, type FilterHelp } from "../nodes/defs/generic";
 import { detectedParams, detectedState, letterboxOptions, letterboxSource } from "../model/letterbox";
 import { detectSequence, inputDemuxArgs, isImageFile, isSequencePattern, sequenceFromPattern, splitPath, type SequenceInfo } from "../model/sequence";
+import { arrange, type Measure } from "../model/arrange";
 import { checkConnection } from "../validation/connections";
 import { duplicateNodes } from "./duplicate";
 import { previewsFor } from "./addPreview";
@@ -177,6 +178,8 @@ interface State {
   replaceGraph: (g: Graph) => void;
   /** Adds a graph's nodes and wires (they may wire to existing nodes) as the new selection; the view re-fits. */
   insertGraph: (g: Graph) => void;
+  /** Moves every node into tidy columns (see model/arrange); the view re-fits. */
+  arrangeNodes: (measure?: Measure) => void;
   addJob: (job: JobState) => void;
   updateJob: (id: string, fn: (j: JobState) => Partial<JobState>) => void;
   removeJob: (id: string) => void;
@@ -585,6 +588,17 @@ export const useGraph = create<State>((set, get) => {
       const added: AppNode[] = g.nodes.map((n) => ({ id: n.id, type: `ff-${n.data.kind}`, position: n.position, data: n.data, selected: true }));
       const next = [...get().nodes.map((n) => (n.selected ? { ...n, selected: false } : n)), ...added];
       set({ ...reconcile(next, [...get().edges, ...g.edges.map((e) => ({ ...e }))]), selectedId: undefined, fitNonce: get().fitNonce + 1 });
+    },
+
+    arrangeNodes: (measure) => {
+      const { nodes, edges, fitNonce } = get();
+      const to = arrange({ nodes: nodes as GNode[], edges }, measure);
+      const moved = nodes.some((n) => to.get(n.id)!.x !== n.position.x || to.get(n.id)!.y !== n.position.y);
+      if (moved) {
+        record();
+        set({ nodes: nodes.map((n) => ({ ...n, position: to.get(n.id)! })) });
+      }
+      set({ fitNonce: fitNonce + 1 });
     },
 
     addJob: (job) => set({ jobs: [...get().jobs, { ...job, z: topZ(get().jobs, get().batches) + 1 }], logJobId: job.id, logNonce: get().logNonce + 1 }),

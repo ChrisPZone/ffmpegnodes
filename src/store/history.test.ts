@@ -124,6 +124,19 @@ describe("store undo", () => {
     expect(st().projectPath).toBeUndefined();
   });
 
+  it("arranges as one step, and records nothing when all is in place", async () => {
+    const id = st().addNode(newInputData("a.mkv"), { x: 40, y: 500 });
+    st().addNode(newMuxerData("out.mkv"), { x: 0, y: 0 });
+    await tick();
+    st().arrangeNodes();
+    expect(st().history.past).toHaveLength(2);
+    await tick();
+    st().arrangeNodes();
+    expect(st().history.past).toHaveLength(2);
+    st().undo();
+    expect(st().nodes.find((n) => n.id === id)?.position).toEqual({ x: 40, y: 500 });
+  });
+
   it("keeps the selection out of the history", async () => {
     const id = st().addNode(newInputData("a.mkv"), { x: 0, y: 0 });
     await tick();

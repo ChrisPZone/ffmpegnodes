@@ -141,6 +141,7 @@ Video tutorials: https://github.com/ChrisPZone/ffmpegnodes/wiki
 - **Editing:**
   - **Quick-add:** press Tab or double-click the canvas, or drop a wire on empty space to add a node that is already connected.
   - **Duplicate:** Ctrl+D copies the selected nodes with their settings. Ctrl+Shift+D also copies their incoming wires.
+  - **Arrange** (toolbar): tidies up the whole graph. Nodes go into columns from the Inputs to the Outputs, chains are lined up and Previews stay above the node they show. One undo brings the old positions back.
   - **Undo / redo:** Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y, or the toolbar buttons; 100 steps per window, also back across New and Open. A text field's changes are one step, recorded when it loses focus; inside the field Ctrl+Z undoes its text.
   - **Preview hotkey:** P adds a Preview above each selected node, wired to its first video output.
   - **Projects:** save and open as `.ffmpegnodes.json`, with autosave.
