@@ -277,18 +277,20 @@ function FileList({ label, paths }: { label: string; paths: string[] }) {
     <div className="job-filelist">
       <div className="job-label">{label}</div>
       {paths.length === 0 && <div className="muted small">–</div>}
-      {paths.map((p, i) => {
-        const { name, dir } = splitPath(p);
-        return (
-          <div key={i} className="job-file" title={p}>
-            <div className="job-file-text">
-              <div className="job-file-dir">{dir ? <bdi>{dir}</bdi> : " "}</div>
-              <div className="job-file-name">{name}</div>
+      <div className="job-file-rows">
+        {paths.map((p, i) => {
+          const { name, dir } = splitPath(p);
+          return (
+            <div key={i} className="job-file" title={p}>
+              <div className="job-file-text">
+                <div className="job-file-dir">{dir ? <bdi>{dir}</bdi> : " "}</div>
+                <div className="job-file-name">{name}</div>
+              </div>
+              <CopyButton text={p} title="Copy full path" />
             </div>
-            <CopyButton text={p} title="Copy full path" />
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
     </div>
   );
 }
