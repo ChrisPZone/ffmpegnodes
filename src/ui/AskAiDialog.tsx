@@ -10,6 +10,7 @@ import { defaultFlavor } from "../serializer/shellQuote";
 import { filterHelpFor, newId, useGraph } from "../store/graph";
 import type { Graph } from "../model/types";
 import { AiSetupDialog, messageOf } from "./AiSetupDialog";
+import { CopyButton } from "./CopyButton";
 import { useDerived } from "./derived";
 import { ChangeList, Notes, applyLabel, applyReview, reviewSize } from "./Review";
 
@@ -235,6 +236,7 @@ export function AskAiDialog({ onClose }: { onClose: () => void }) {
         {broken && <p className="error-text">{broken}</p>}
         {error && <p className="error-text">{error}</p>}
         <div className="row end">
+          {phase && <span className="spinner" aria-hidden="true" />}
           {phase && <span className="muted small" role="status">{PHASES[phase]}… {seconds} s</span>}
           <span className="spacer" />
           <button disabled={phase === "checking"} onClick={phase ? stopClicked : onClose}>{phase && phase !== "checking" ? "Stop" : "Close"}</button>
@@ -248,8 +250,13 @@ export function AskAiDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** The answer as written, with its ``` code blocks set apart. */
+/** The answer as written, with its ``` code blocks set apart, and a button that copies all of it. */
 function AnswerText({ text }: { text: string }) {
   const parts = text.replace(/\r\n/g, "\n").split(/^```[^\n]*\n?/m);
-  return <>{parts.map((p, i) => p.trim() && (i % 2 ? <pre key={i} className="answer code">{p.trim()}</pre> : <pre key={i} className="answer">{p.trim()}</pre>))}</>;
+  return (
+    <div className="ask-ai-answer">
+      <CopyButton text={text} title="Copy the whole answer" />
+      {parts.map((p, i) => p.trim() && (i % 2 ? <pre key={i} className="answer code">{p.trim()}</pre> : <pre key={i} className="answer">{p.trim()}</pre>))}
+    </div>
+  );
 }
