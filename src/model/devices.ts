@@ -5,7 +5,7 @@ import { parseInputPad } from "../nodes/defs";
 import { filterDefOf } from "../nodes/defs/generic";
 import type { SerializeResult, StreamJob } from "../serializer";
 import { resolveEncoders } from "./encoders";
-import { encoderHwApi, encoderOnGpuFrames, gpuResidency, inputHwApi, isGpuEncoder, uploadDevice, upstreamInput, vulkanUploadDevice } from "./hw";
+import { encoderHwApi, encoderOnGpuFrames, framesOnGpu, gpuResidency, inputHwApi, isGpuEncoder, passesFrames, uploadDevice, upstreamInput, vulkanUploadDevice } from "./hw";
 import type { GNode, GpuInfo, Graph, InputNodeData, ResolvedEncoderData } from "./types";
 
 export type Device =
@@ -73,6 +73,8 @@ export function jobDevices(graph: Graph, ser: SerializeResult): JobDevices {
   const filters: Device[] = [];
   for (const n of g.nodes) {
     if (n.data.kind !== "filter" || !g.edges.some((e) => e.source === n.id)) continue;
+    // a filter that only passes GPU frames on does no work of its own
+    if (passesFrames(n) && framesOnGpu(g, res, n.id, "out")) continue;
     const api = filterDefOf(n.data)?.gpu;
     filters.push(api === "cuda" ? { kind: "gpu", index: cudaIndex(uploadDevice(g, n.id)) } : api === "vulkan" ? vulkanAt(n.id) : CPU);
   }

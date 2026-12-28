@@ -140,6 +140,21 @@ export function vulkanSurfaceFormat(pix_fmt?: string): string | undefined {
   return pix_fmt;
 }
 
+/** Pixel format to upload as in front of an encoder: Vulkan encoders take nv12 or p010le and nothing else. */
+export const encoderUploadFormat = (api: HwApi, pix_fmt?: string) => {
+  if (api === "cuda") return cudaUploadFormat(pix_fmt);
+  return pix_fmt && (/p1[0-6](le|be)$|^p01[026]|48|64|f32/.test(pix_fmt) ? "p010le" : "nv12");
+};
+
+/** 1.4222… → "64/45": the fraction with the smallest denominator that is close enough. */
+export function ratioText(v: number): string {
+  for (let d = 1; d <= 1000; d++) {
+    const n = Math.round(v * d);
+    if (n > 0 && Math.abs(n / d - v) < v * 1e-6) return d === 1 ? String(n) : `${n}/${d}`;
+  }
+  return v.toFixed(6);
+}
+
 /** Format a hardware decoder of `api` hands out. */
 export const surfaceFormat = (api: HwApi, pix_fmt?: string) => (api === "cuda" ? cudaSurfaceFormat(pix_fmt) : vulkanSurfaceFormat(pix_fmt));
 

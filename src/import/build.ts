@@ -24,7 +24,11 @@ import { encoderArgs, parseTime } from "../serializer";
 import { EXT_FORMAT, extensionOf } from "../validation/compat";
 import { isSequencePattern, splitPath } from "../model/sequence";
 import { parseFiltergraph, type FgFilter, type Filtergraph } from "./filtergraph";
-import { coerce, curatedFilter, genericFilter, sameValue } from "./filters";
+import { coerce, cudaCrop, curatedFilter, genericFilter, sameValue } from "./filters";
+import { ratioText } from "../model/format";
+import { FILTERS_BY_ID } from "../nodes/defs/filters";
+import { filterText } from "../serializer/filtergraph";
+import { negotiate } from "../validation/negotiate";
 import type { ImportNote, ParsedCommand, RawOpt } from "./parseArgs";
 
 export interface ImportContext {
@@ -236,7 +240,21 @@ export function buildImportGraph(cmd: ParsedCommand, ctx: ImportContext, newId: 
   const addFiltergraph = (fg: Filtergraph, open: (media: FrameMedia) => Src | undefined) => {
     const fs = fg.filters;
     const chainedTo = new Set(fs.flatMap((f) => (f.chainedFrom !== undefined ? [f.chainedFrom] : [])));
+    /** The filter right behind this one in the same chain, with no label in between. */
+    const next = (i: number) => (fs[i].outLabels.length ? -1 : fs.findIndex((x) => x.chainedFrom === i && !x.inLabels.length));
+    // crop + scale_cuda is one Crop (CUDA) node
+    const crops = new Map<number, FilterNodeData>();
+    const swallowed = new Set<number>();
+    fs.forEach((f, i) => {
+      const n = next(i);
+      if (f.name === "crop" && n >= 0 && fs[n].name === "scale_cuda") {
+        const c = cudaCrop(f, fs[n]);
+        if (c) crops.set(i, c.data);
+        if (c && !c.scaled) swallowed.add(n);
+      }
+    });
     const kind = fs.map((f, i) => {
+      if (swallowed.has(i)) return "pass" as const;
       if (SINKS.has(f.name)) return "sink" as const;
       if (PASSTHROUGH.has(f.name)) return "pass" as const;
       // ffmpegnodes adds the format conversion after a GPU download itself
@@ -246,7 +264,7 @@ export function buildImportGraph(cmd: ParsedCommand, ctx: ImportContext, newId: 
       return "node" as const;
     });
     for (let i = 0; i < fs.length; i++) {
-      if (kind[i] === "node" || droppedNoted.has(fs[i].name)) continue;
+      if (kind[i] === "node" || swallowed.has(i) || droppedNoted.has(fs[i].name)) continue;
       droppedNoted.add(fs[i].name);
       note("info", `${fs[i].name} is left out: ffmpegnodes adds it where it is needed.`);
     }
@@ -260,7 +278,7 @@ export function buildImportGraph(cmd: ParsedCommand, ctx: ImportContext, newId: 
     fs.forEach((f, i) => {
       if (kind[i] !== "node") return;
       if (f.instance) note("info", "Filter names after @ are left out.");
-      let data: FilterNodeData | undefined = curatedFilter(f);
+      let data: FilterNodeData | undefined = crops.get(i) ?? curatedFilter(f);
       if (!data) {
         const g = genericFilter(f, {
           caps: ctx.caps,
@@ -629,9 +647,31 @@ export function buildImportGraph(cmd: ParsedCommand, ctx: ImportContext, newId: 
     if (!mappedLabels.has(label)) note("warning", `The filtergraph output [${label}] is not mapped to an output.`);
   }
 
+  dropRepeatedSar(nodes, edges);
   shareEncoderParams(nodes, edges);
   layout(nodes, edges, ctx.existing);
   return { graph: { nodes, edges }, notes, reused };
+}
+
+/** Nodes that set the pixel aspect ratio back to their input's, with a setsar of their own. */
+const KEEPS_SAR = new Set(["crop_vulkan", "pad_vulkan", "pad_cuda"]);
+
+/** Removes the Set aspect ratio nodes that only repeat what the GPU crop or pad in front of them writes. */
+function dropRepeatedSar(nodes: GNode[], edges: GEdge[]) {
+  const neg = negotiate({ nodes, edges });
+  for (const n of [...nodes]) {
+    if (n.data.kind !== "filter" || n.data.defId !== "setsar") continue;
+    const into = edges.find((e) => e.target === n.id);
+    const src = into && nodes.find((x) => x.id === into.source);
+    if (!into || src?.data.kind !== "filter" || !KEEPS_SAR.has(src.data.defId)) continue;
+    const before = edges.find((e) => e.target === src.id);
+    const f = before && neg.padFormat(before.source, before.sourceHandle ?? "");
+    if (f?.media !== "video") continue;
+    if (filterText(FILTERS_BY_ID.setsar, n.data.params) !== `setsar=${ratioText(f.sar ?? 1)}` && filterText(FILTERS_BY_ID.setsar, n.data.params) !== `setsar=r=${ratioText(f.sar ?? 1)}`) continue;
+    for (const e of edges) if (e.source === n.id) Object.assign(e, { source: into.source, sourceHandle: into.sourceHandle });
+    edges.splice(edges.indexOf(into), 1);
+    nodes.splice(nodes.indexOf(n), 1);
+  }
 }
 
 /** Encoders with the same settings get one parameters node, like the wizard builds them. */

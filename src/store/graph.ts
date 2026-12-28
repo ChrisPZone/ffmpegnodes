@@ -170,6 +170,8 @@ interface State {
   setZoomStep: (percent: number) => void;
   /** Replaces the graph (New / Open / Wizard); an undo step unless `history` is false. */
   setGraph: (g: Graph, projectPath?: string, opts?: { history?: false }) => void;
+  /** Puts a changed version of the same graph in place (positions and selection stay), as one undo step. */
+  replaceGraph: (g: Graph) => void;
   /** Adds a graph's nodes and wires (they may wire to existing nodes) as the new selection; the view re-fits. */
   insertGraph: (g: Graph) => void;
   addJob: (job: JobState) => void;
@@ -560,6 +562,13 @@ export const useGraph = create<State>((set, get) => {
       // remember the left document's path for undo
       const history = { ...s.history, paths: { ...s.history.paths, [s.doc]: s.projectPath } };
       set({ ...reconcile(nodes, g.edges.map((e) => ({ ...e }))), selectedId: undefined, projectPath, fitNonce: s.fitNonce + 1, doc: ++docCounter, history });
+    },
+
+    replaceGraph: (g) => {
+      record();
+      const old = new Map(get().nodes.map((n) => [n.id, n]));
+      const nodes: AppNode[] = g.nodes.map((n) => ({ ...(old.get(n.id) ?? { id: n.id, position: n.position }), type: `ff-${n.data.kind}`, data: n.data }));
+      set(reconcile(nodes, g.edges.map((e) => ({ ...e }))));
     },
 
     insertGraph: (g) => {

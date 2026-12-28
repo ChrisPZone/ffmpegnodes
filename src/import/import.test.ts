@@ -188,8 +188,8 @@ describe("import", () => {
     ["CBR", "ffmpeg -i in.mkv -map 0:v -c:v:0 libx264 -b:v:0 4M -bufsize:v:0 8M -minrate:v:0 4M -maxrate:v:0 4M o.mkv"],
     ["one still", 'ffmpeg -i in.mkv -filter_complex "[0:v]scale=640:-2[v]" -map [v] -c:v:0 png -frames:v 1 -update 1 still.png'],
     ["Vulkan decode into a Vulkan filter", 'ffmpeg -hwaccel vulkan -hwaccel_output_format vulkan -i in.mkv -filter_complex "[0:v]fruc_vulkan=fps=50:perf=medium:grid=2,hwdownload,format=nv12[v]" -map [v] -c:v:0 libx264 -crf:v:0 20 o.mkv'],
-    ["Vulkan upload", 'ffmpeg -init_hw_device vulkan=vk:1 -filter_hw_device vk -hwaccel vulkan -hwaccel_device 1 -i in.mkv -filter_complex "[0:v]crop=iw:ih-280:0:140,hwupload,nlmeans_vulkan=s=3,hwdownload,format=nv12[v]" -map [v] -c:v:0 libx264 -crf:v:0 23 o.mkv'],
-    ["Vulkan encoder", 'ffmpeg -init_hw_device vulkan=vk -filter_hw_device vk -i in.mkv -filter_complex "[0:v]hwupload[v]" -map [v] -c:v:0 hevc_vulkan -b:v:0 8M -maxrate:v:0 12M -quality:v:0 2 -profile:v:0 main10 -rc_mode:v:0 vbr o.mkv'],
+    ["Vulkan upload", 'ffmpeg -init_hw_device vulkan=vk:1 -filter_hw_device vk -hwaccel vulkan -hwaccel_device 1 -i in.mkv -filter_complex "[0:v]crop=iw:ih-280:0:140,format=nv12,hwupload,nlmeans_vulkan=s=3,hwdownload,format=nv12[v]" -map [v] -c:v:0 libx264 -crf:v:0 23 o.mkv'],
+    ["Vulkan encoder", 'ffmpeg -init_hw_device vulkan=vk -filter_hw_device vk -i in.mkv -filter_complex "[0:v]format=nv12,hwupload[v]" -map [v] -c:v:0 hevc_vulkan -b:v:0 8M -maxrate:v:0 12M -quality:v:0 2 -profile:v:0 main10 -rc_mode:v:0 vbr o.mkv'],
     ["CUDA generic filters", 'ffmpeg -hwaccel cuda -hwaccel_output_format cuda -i in.mkv -filter_complex "[0:v]yadif_cuda=mode=send_field,hwdownload,format=nv12[v]" -map [v] -c:v:0 libx264 -crf:v:0 23 o.mkv'],
     ["CUDA upload", 'ffmpeg -i in.mkv -filter_complex "[0:v]format=nv12,hwupload_cuda,bilateral_cuda=sigmaS=2,hwdownload,format=nv12[v]" -map [v] -c:v:0 libx264 -crf:v:0 23 o.mkv'],
     ["escaped drawtext", "ffmpeg -i in.mkv -filter_complex \"[0:v]drawtext=text=a\\\\\\:b\\, c:fontsize=48:fontcolor=white:x=(w-text_w)/2:y=h-text_h-40[v]\" -map [v] -c:v:0 libx264 -crf:v:0 23 o.mkv"],
@@ -200,6 +200,53 @@ describe("import", () => {
       expect(serialize(r.graph).args).toEqual(tokenize(text));
     });
   }
+
+  it("reads every GPU geometry node back from its command", () => {
+    const cases: [string, Record<string, string | number>][] = [
+      ["crop_cuda", { w: "1280", h: "in_h-100", x: "", y: "40" }],
+      ["crop_cuda", { w: "iw", h: "800", x: "", y: "" }],
+      ["pad_cuda", {}],
+      ["transpose_cuda", { dir: "hflip" }],
+      ["overlay_cuda", {}],
+      ["thumbnail_cuda", { n: 50 }],
+      ["scale_vulkan", { w: "1280", h: "-2", format: "p010le", scaler: "lanczos" }],
+      ["crop_vulkan", { w: "1280", h: "in_h-100", x: "", y: "40" }],
+      ["pad_vulkan", { color: "red" }],
+      ...["clock", "cclock", "reversal", "hflip", "vflip", "clock_flip", "cclock_flip"].map((dir): [string, Record<string, string>] => ["transpose_vulkan", { dir }]),
+      ["lut3d_vulkan", { lut: "C:/luts/my look.cube" }],
+      ["bwdif_vulkan", { mode: "send_field" }],
+      ["overlay_vulkan", { x: 20, y: 10 }],
+      ["xfade_vulkan", { transition: "wipeleft" }],
+    ];
+    for (const [id, params] of cases) {
+      const def = FILTERS.find((d) => d.id === id)!;
+      const text = filterText(def, { ...defaultParams(def.params), ...params }, { media: "video" });
+      const api = id.endsWith("cuda") ? "cuda" : "vulkan";
+      const two = def.inputs({}).length > 1;
+      const r = build(`ffmpeg -hwaccel ${api} -hwaccel_output_format ${api} -i in.mkv ${two ? `-hwaccel ${api} -hwaccel_output_format ${api} -i b.mkv ` : ""}-filter_complex "[0:v]${two ? "[1:v]" : ""}${text.replace(/\\/g, "\\\\")}[v]" -map [v] -c:v:0 ${api === "cuda" ? "hevc_nvenc" : "hevc_vulkan"} o.mkv`);
+      const fs = of(r.graph, "filter").map((n) => n.data as FilterNodeData);
+      expect(fs.map((f) => f.defId), text).toEqual([id]);
+      expect(fs[0].params, text).toMatchObject(params);
+      const args = serialize(r.graph).args;
+      expect(args[args.indexOf("-filter_complex") + 1], text).toContain(text);
+    }
+  });
+
+  it("keeps a lone libplacebo format conversion and a setsar that does something", () => {
+    const ids = (text: string) => of(build(text).graph, "filter").map((n) => (n.data as FilterNodeData).defId);
+    const vk = (chain: string) => `ffmpeg -hwaccel vulkan -hwaccel_output_format vulkan -i in.mkv -filter_complex "[0:v]${chain}[v]" -map [v] -c:v:0 hevc_vulkan o.mkv`;
+    expect(ids(vk("libplacebo=format=p010le"))).toEqual(["scale_vulkan"]);
+    expect(serialize(build(vk("libplacebo=format=p010le")).graph).args.join(" ")).toContain("libplacebo=w=iw:h=ih:format=p010le");
+    expect(ids(vk("libplacebo=crop_x=iw:crop_w=-iw:apply_dolbyvision=0,setsar=1"))).toEqual(["transpose_vulkan", "setsar"]);
+    const pad = "libplacebo=w=2000:h=1200:pos_x=0:pos_y=0:pos_w=iw:pos_h=ih:fillcolor=black:apply_dolbyvision=0";
+    expect(ids(vk(`${pad},setsar=1`))).toEqual(["pad_vulkan"]);
+    expect(ids(vk(`${pad},setsar=4/3`))).toEqual(["pad_vulkan", "setsar"]);
+  });
+
+  it("splits a crop that a scale_cuda resizes as well", () => {
+    const r = build('ffmpeg -hwaccel cuda -hwaccel_output_format cuda -i in.mkv -filter_complex "[0:v]crop=1280:720:0:0,scale_cuda=640:360[v]" -map [v] -c:v:0 h264_nvenc o.mkv');
+    expect(of(r.graph, "filter").map((n) => (n.data as FilterNodeData).defId)).toEqual(["crop_cuda", "scale_cuda"]);
+  });
 
   it("fixes a Vulkan filter that gets frames in system memory, and reads named Vulkan devices", () => {
     const r = build('ffmpeg -hwaccel vulkan -i "in.mp4" -filter_complex "[0:v]fruc_vulkan=perf=medium:grid=2[v]" -map "[v]" -c:v:0 libx264 -crf:v:0 20 -map 0:a -c:a:0 aac -b:a:0 192k "out.mp4"');

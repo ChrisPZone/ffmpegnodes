@@ -2,10 +2,10 @@
 // io string ("VV->V", "N->A", "|->V") until `ffmpeg -h filter=<name>` has been read; options
 // come from that help text. The parsed help is stored in the node so projects stay self-contained.
 import type { FilterHelp, FilterNodeData, GenericFilterSpec, HelpOption, HelpPads, PadDef, PadMedia, ParamValues } from "../../model/types";
-import { cudaSurfaceFormat, cudaUploadFormat, uploadFormat, type HwApi } from "../../model/format";
+import { cudaSurfaceFormat, cudaUploadFormat, uploadFormat, vulkanSurfaceFormat, type HwApi, type VideoFormat } from "../../model/format";
 
 export type { FilterHelp, GenericFilterSpec, HelpOption, HelpPads, PadMedia };
-import { FILTERS, FILTERS_BY_ID, type FilterDef, type FilterParamDef } from "./filters";
+import { FILTERS, FILTERS_BY_ID, LETTERBOX_GPU, type FilterDef, type FilterParamDef } from "./filters";
 
 export const GENERIC_ID = "generic";
 
@@ -129,8 +129,13 @@ export function parseIo(io: string): { inputs: HelpPads; outputs: HelpPads } {
 
 const isSink = (io: string) => io.endsWith("->|");
 
-/** Curated nodes cover these; the generic versions are left out of the palette. setpts and pan stay (expressions). */
-const CURATED = new Set([...FILTERS.map((f) => f.ffName), "vflip", "setdar", "lowpass", "vstack"].filter((n) => n !== "setpts" && n !== "pan"));
+/**
+ * Curated nodes cover these; the generic versions are left out of the palette. setpts and pan stay
+ * (expressions), and so does libplacebo, which does far more than the nodes that use it.
+ */
+const CURATED = new Set(
+  [...FILTERS.map((f) => f.ffName), "vflip", "setdar", "lowpass", "vstack", "scale_vulkan", "transpose_vulkan", "hflip_vulkan", "vflip_vulkan", "flip_vulkan"].filter((n) => !["setpts", "pan", "libplacebo"].includes(n)),
+);
 /**
  * Hardware filters need devices and hw frames the generic node cannot set up. CUDA and Vulkan
  * filters are handled (see `filterHwApi`); the uploads themselves are added by the serializer.
@@ -157,13 +162,37 @@ export function offerGeneric(f: { name: string; io: string }): boolean {
 const GPU_OUTPUT_FORMAT: Record<string, string> = { chromakey_cuda: "yuva420p" };
 
 /**
- * Format to upload system-memory frames as, in front of a GPU filter. Generic CUDA filters get
- * what NVDEC would hand out (nv12, p010le …): some crash on yuv420p (bilateral_cuda), and so a
- * CPU-decoded file runs like a cuda-decoded one.
+ * Vulkan filters that read the padding of semi-planar frames (nv12, p010le) as picture: their
+ * planes are padded to 16 pixels in GPU memory, so 1080 lines count as 1088. Checked with FFmpeg
+ * N-129980 on NVIDIA; planar formats are fine. The curated nodes use libplacebo instead.
+ */
+const READS_PADDING = /^(scale|transpose|[hv]?flip|chromaber)_vulkan$/;
+
+/** True when this filter would shift or blur the edges of such frames. */
+export function readsPadding(name: string, f: VideoFormat | undefined): boolean {
+  if (!READS_PADDING.test(name) || !f?.width || !f.height || !/^(nv12|p01[026]le)$/.test(f.pix_fmt ?? "")) return false;
+  // the chroma plane has half the size, so both are aligned when the frame is a multiple of 32
+  return f.width % 32 !== 0 || f.height % 32 !== 0;
+}
+
+/**
+ * CUDA filters that write frames as large as the buffers they get. Decoder and scale_cuda buffers
+ * are padded to 16 or 32 pixels, so 1080 lines would become 1088 (checked with FFmpeg N-129980).
+ */
+export function needsExactFrames(name: string, f: VideoFormat): boolean {
+  return /^(overlay|bilateral)_cuda$/.test(name) && f.hw === "cuda" && !(f.width && f.height && f.width % 32 === 0 && f.height % 32 === 0);
+}
+
+/**
+ * Format to upload system-memory frames as, in front of a GPU filter: what the decoder would hand
+ * out (nv12, p010le …), so a CPU-decoded file runs like a GPU-decoded one. Generic CUDA filters
+ * need it (bilateral_cuda crashes on yuv420p), and so do filters with several inputs, which take
+ * one format on all of them. Vulkan filters that misread semi-planar frames get planar ones.
  */
 export function filterUploadFormat(def: FilterDef, pix_fmt?: string): string | undefined {
   if (!def.gpu) return pix_fmt;
-  if (def.gpu === "cuda" && def.id === GENERIC_ID) return cudaUploadFormat(cudaSurfaceFormat(pix_fmt));
+  if (def.gpu === "cuda" && (def.id === GENERIC_ID || def.inputs({}).length > 1)) return cudaUploadFormat(cudaSurfaceFormat(pix_fmt));
+  if (def.gpu === "vulkan" && !READS_PADDING.test(def.ffName)) return vulkanSurfaceFormat(uploadFormat("vulkan", pix_fmt));
   return uploadFormat(def.gpu, pix_fmt);
 }
 
@@ -320,6 +349,8 @@ export function genericDef(spec: GenericFilterSpec): FilterDef {
 /** The definition behind any filter node: curated, or generated for a generic node. */
 export function filterDefOf(d: FilterNodeData): FilterDef | undefined {
   if (d.defId === GENERIC_ID) return d.generic ? genericDef(d.generic as GenericFilterSpec) : undefined;
+  // Remove letterbox is one node that runs on the CPU or on a GPU
+  if (d.defId === "letterbox" && (d.params.runOn === "cuda" || d.params.runOn === "vulkan")) return LETTERBOX_GPU[d.params.runOn];
   return FILTERS_BY_ID[d.defId];
 }
 

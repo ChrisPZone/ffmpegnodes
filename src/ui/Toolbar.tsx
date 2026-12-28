@@ -11,6 +11,7 @@ import { deviceSummary } from "../model/devices";
 import { DEFAULT_ZOOM_STEP, ZOOM_STEP_RANGE } from "./wheelZoom";
 import { WizardDialog } from "../wizard/WizardDialog";
 import { ImportCommandDialog } from "./ImportCommandDialog";
+import { GpuDialog } from "./GpuDialog";
 import { RELEASES_URL } from "../ipc/updater";
 import { checkUpdates, installUpdate, useUpdates } from "./updates";
 import { answerStarPrompt, REPO_URL, useStarPrompt } from "./starPrompt";
@@ -42,6 +43,7 @@ export function Toolbar() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [gpuOpen, setGpuOpen] = useState(false);
   const updates = useUpdates();
   const showUpdate = !missing && !settingsOpen && updates.update && updates.dismissed !== updates.update.version && updates.status !== "latest" && updates.status !== "checking";
   const starPrompt = useStarPrompt((s) => s.show);
@@ -103,6 +105,7 @@ export function Toolbar() {
       <button onClick={newProject}>New graph</button>
       <button onClick={() => setWizardOpen(true)} title="Build a recode graph for one file step by step">Wizard…</button>
       <button onClick={() => setImportOpen(true)} title="Turn an ffmpeg command into nodes, added to this graph">Paste command…</button>
+      <button onClick={() => setGpuOpen(true)} disabled={!graph.nodes.length} title="Move decoding, filters and encoding of this graph to CUDA or Vulkan">Switch to GPU…</button>
       <button onClick={open}>Open…</button>
       <button onClick={() => (projectPath ? save(projectPath) : saveAs())}>Save</button>
       <button onClick={saveAs}>Save as…</button>
@@ -199,6 +202,7 @@ export function Toolbar() {
         )}
       </span>
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
+      {gpuOpen && <GpuDialog onClose={() => setGpuOpen(false)} />}
       {importOpen && <ImportCommandDialog onClose={() => setImportOpen(false)} />}
       {wizardOpen && (
         <WizardDialog

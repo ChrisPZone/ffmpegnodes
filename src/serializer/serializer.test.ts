@@ -349,7 +349,7 @@ describe("GPU pipeline", () => {
   it("uploads CPU frames in front of a CUDA filter", () => {
     const { args, fc } = chain((g) => cudaInput(g), [crop, "scale_cuda"]);
     expect(args).not.toContain("-hwaccel_output_format"); // crop needs the decoded frames in system memory
-    expect(fc).toBe("[0:v]crop=iw:ih-280:0:140,hwupload_cuda,scale_cuda=1920:-2[v]");
+    expect(fc).toBe("[0:v]crop=iw:ih-280:0:140,format=nv12,hwupload_cuda,scale_cuda=1920:-2[v]");
   });
 
   it("uploads to the Input's GPU and converts formats CUDA can't hold", () => {
@@ -360,7 +360,7 @@ describe("GPU pipeline", () => {
         options: { ...newInputData("").options, hwaccel: "cuda", hwaccel_device: "1" },
       });
     // cuda decoding already hands out p010le, also after ffmpeg copies the frames to system memory
-    expect(chain(tenBit, [crop, "scale_cuda"]).fc).toBe("[0:v]crop=iw:ih-280:0:140,hwupload_cuda=device=1,scale_cuda=1920:-2[v]");
+    expect(chain(tenBit, [crop, "scale_cuda"]).fc).toBe("[0:v]crop=iw:ih-280:0:140,format=p010le,hwupload_cuda=device=1,scale_cuda=1920:-2[v]");
     const tenBitCpu = (g: G) =>
       g.add({ ...newInputData("in.mkv"), probe: { ...MKV_PROBE, streams: MKV_PROBE.streams.map((s) => (s.codec_type === "video" ? { ...s, pix_fmt: "yuv420p10le" } : s)) } });
     expect(chain(tenBitCpu, [crop, "scale_cuda"]).fc).toContain(",format=p010le,hwupload_cuda,scale_cuda");
@@ -451,18 +451,18 @@ describe("Vulkan pipeline", () => {
   it("creates a Vulkan device only when it uploads, on the Vulkan Input's GPU", () => {
     const cpu = chain((g) => input(g), [newFilterData("scale_vulkan")]);
     expect(cpu.args.slice(0, 6)).toEqual(["-init_hw_device", "vulkan=vk", "-filter_hw_device", "vk", "-i", "in.mkv"]);
-    expect(cpu.fc).toBe("[0:v]hwupload,scale_vulkan=w=1920:h=-2,hwdownload,format=yuv420p[v]");
+    expect(cpu.fc).toBe("[0:v]format=nv12,hwupload,libplacebo=w=1920:h=-2:upscaler=catmull_rom:downscaler=catmull_rom:disable_linear=1:apply_dolbyvision=0,hwdownload,format=nv12[v]");
     const crop = { ...newFilterData("crop"), params: { ...newFilterData("crop").params, w: "iw", h: "ih-280", x: "0", y: "140" } };
     const blocked = chain((g) => input(g, "vulkan", { hwaccel_device: "1" }), [crop, newFilterData("nlmeans_vulkan")]);
     expect(blocked.args.slice(0, 8)).toEqual(["-init_hw_device", "vulkan=vk:1", "-filter_hw_device", "vk", "-hwaccel", "vulkan", "-hwaccel_device", "1"]);
     expect(blocked.args).not.toContain("-hwaccel_output_format");
     // Vulkan decoding hands out nv12, also after the copy to system memory
-    expect(blocked.fc).toBe("[0:v]crop=iw:ih-280:0:140,hwupload,nlmeans_vulkan,hwdownload,format=nv12[v]");
+    expect(blocked.fc).toBe("[0:v]crop=iw:ih-280:0:140,format=nv12,hwupload,nlmeans_vulkan,hwdownload,format=nv12[v]");
   });
 
   it("converts formats Vulkan can't hold before the upload", () => {
     expect(chain((g) => input(g, "", {}, withVideo("rgb24")), [newFilterData("scale_vulkan")]).fc).toBe(
-      "[0:v]format=rgba,hwupload,scale_vulkan=w=1920:h=-2,hwdownload,format=rgba[v]",
+      "[0:v]format=rgba,hwupload,libplacebo=w=1920:h=-2:upscaler=catmull_rom:downscaler=catmull_rom:disable_linear=1:apply_dolbyvision=0,hwdownload,format=rgba[v]",
     );
   });
 
@@ -483,6 +483,43 @@ describe("Vulkan pipeline", () => {
     );
     // chromakey adds alpha
     expect(chain((g) => input(g, "cuda"), [vk("chromakey_cuda")], encoder("video", "libx265")).fc).toBe("[0:v]chromakey_cuda,hwdownload,format=yuva420p[v]");
+  });
+
+  it("passes GPU frames through fps, trim and setsar, and names the CPU filter behind them", () => {
+    for (const api of ["cuda", "vulkan"]) {
+      const id = api === "cuda" ? "scale_cuda" : "scale_vulkan";
+      const on = chain((g) => input(g, api), [newFilterData("fps"), newFilterData(id), newFilterData("setsar")], encoder("video", api === "cuda" ? "h264_nvenc" : "h264_vulkan"));
+      expect(on.args).toContain("-hwaccel_output_format");
+      expect(on.fc).not.toMatch(/hwupload|hwdownload/);
+    }
+    const off = chain((g) => input(g, "cuda"), [newFilterData("fps"), newFilterData("hqdn3d")]);
+    expect(off.args).not.toContain("-hwaccel_output_format");
+    // after a GPU filter the download waits for the filter that reads the picture
+    const late = chain((g) => input(g, "cuda"), [newFilterData("scale_cuda"), newFilterData("setsar"), newFilterData("hqdn3d")]);
+    expect(late.fc).toMatch(/scale_cuda=[^,]+,setsar=[^,]+,hwdownload,format=nv12,hqdn3d/);
+  });
+
+  it("gives Vulkan encoders nv12 or p010le, also from Vulkan frames in another format", () => {
+    const up = chain((g) => input(g), [], encoder("video", "h264_vulkan"));
+    expect(up.fc).toBe("[0:v]format=nv12,hwupload[v]");
+    const planar = chain((g) => input(g), [vk("vflip_vulkan")], encoder("video", "h264_vulkan"));
+    expect(planar.fc).toBe("[0:v]hwupload,vflip_vulkan,libplacebo=format=nv12[v]");
+  });
+
+  it("names the upload format behind a CPU filter, which may hand out another one than it got", () => {
+    expect(chain((g) => input(g, "vulkan"), [newFilterData("hqdn3d")], encoder("video", "h264_vulkan")).fc).toMatch(/hqdn3d=[^,]+,format=nv12,hwupload\[v\]$/);
+  });
+
+  it("uploads frames again in front of CUDA filters that would write the padding too", () => {
+    expect(chain((g) => input(g, "cuda"), [vk("bilateral_cuda")]).fc).toBe("[0:v]hwdownload,format=nv12,hwupload_cuda,bilateral_cuda,hwdownload,format=nv12[v]");
+  });
+
+  it("keeps the pixel aspect ratio where a GPU filter would change it", () => {
+    const sar = { ...MKV_PROBE, streams: MKV_PROBE.streams.map((s) => (s.codec_type === "video" ? { ...s, sample_aspect_ratio: "64:45" } : s)) };
+    const pad = chain((g) => input(g, "cuda", {}, sar), [newFilterData("pad_cuda")]);
+    expect(pad.fc).toContain(",setsar=64/45,");
+    const crop = { ...newFilterData("crop_vulkan"), params: { ...newFilterData("crop_vulkan").params, w: "1280", h: "720" } };
+    expect(chain((g) => input(g, "vulkan"), [crop], encoder("video", "h264_vulkan")).fc).toContain("crop_h=720:crop_x=trunc((iw-ow)/4)*2:crop_y=trunc((ih-oh)/4)*2:apply_dolbyvision=0,setsar=1[v]");
   });
 
   it("feeds Vulkan encoders Vulkan frames: from the decoder, or uploaded in the encoder's pixel format", () => {

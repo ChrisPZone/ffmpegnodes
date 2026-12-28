@@ -5,11 +5,12 @@
 //
 // Where frames live: an Input's frames are in its API's memory (CUDA or Vulkan) when it is
 // resident; every GPU filter outputs frames in its API's memory (other frames are moved there in
-// front of it); every other filter outputs system-memory frames. CUDA and Vulkan frames can't be
+// front of it); filters that never touch the pixels (FilterDef.anyMemory: fps, trim …) pass frames
+// on in whatever memory they are; every other filter outputs system-memory frames. CUDA and Vulkan frames can't be
 // mapped into each other here (hwmap fails on Windows), so they move through system memory.
 import { getPads, nodeTitle, PARAMS_PAD, parseInputPad } from "../nodes/defs";
 import { filterDefOf } from "../nodes/defs/generic";
-import type { GNode, Graph, InputNodeData, ResolvedEncoderData } from "./types";
+import type { GEdge, GNode, Graph, InputNodeData, ResolvedEncoderData } from "./types";
 import type { HwApi } from "./format";
 import { resolveEncoders } from "./encoders";
 import { activeGraph } from "./active";
@@ -68,10 +69,29 @@ function gpuConsumer(t: GNode, api: HwApi): { ok: true; name: string } | { ok: f
   return { ok: true, name: "" };
 }
 
+/** A filter that passes frames on in whatever memory they are (fps, trim, setpts, setsar). */
+export const passesFrames = (n: GNode | undefined): boolean => n?.data.kind === "filter" && !!filterDefOf(n.data)?.anyMemory;
+
+/** Wires that take these frames to something that reads them: through filters that only pass them on. */
+function readers(g: Graph, nodes: Map<string, GNode>, wires: GEdge[]): GEdge[] {
+  const out: GEdge[] = [];
+  const seen = new Set<string>();
+  const todo = [...wires];
+  while (todo.length) {
+    const e = todo.shift()!;
+    if (!passesFrames(nodes.get(e.target))) out.push(e);
+    else if (!seen.has(e.target)) {
+      seen.add(e.target);
+      todo.push(...g.edges.filter((x) => x.source === e.target));
+    }
+  }
+  return out;
+}
+
 /**
  * Per Input decoded with cuda or vulkan: can its decoded video frames stay on the GPU? They can
- * when every node the Input's video goes to directly takes that API's frames; later other nodes
- * get a download instead. Other Inputs are absent.
+ * when every node the Input's video goes to directly (or through filters that only pass frames
+ * on) takes that API's frames; later other nodes get a download instead. Other Inputs are absent.
  */
 export function gpuResidency(graph: Graph): Map<string, Residency> {
   // a disabled Output's encoder must not keep frames off the GPU for the others
@@ -88,13 +108,14 @@ export function gpuResidency(graph: Graph): Map<string, Residency> {
     out.set(n.id, res);
 
     const videoStreams = new Set((d.probe?.streams ?? []).filter((s) => s.codec_type === "video").map((s) => s.index));
-    const starts = g.edges.filter((e) => {
+    const wires = g.edges.filter((e) => {
       if (e.source !== n.id) return false;
       const p = parseInputPad(e.sourceHandle ?? "");
       // without a probe we can't tell stream types; frames pads of unknown streams count as video
       return p?.domain === "frames" && (!d.probe || videoStreams.has(p.streamIndex));
     });
-    if (starts.length === 0) continue;
+    if (wires.length === 0) continue;
+    const starts = readers(g, nodes, wires);
 
     let ok = true;
     for (const e of starts) {
@@ -116,7 +137,7 @@ export function gpuResidency(graph: Graph): Map<string, Residency> {
       const t = nodes.get(id);
       if (t?.data.kind !== "filter" || filterDefOf(t.data)?.gpu !== api) return;
       const outs = getPads(t).outputs.map((p) => p.id);
-      for (const e of g.edges.filter((x) => x.source === id && outs.includes(x.sourceHandle ?? ""))) {
+      for (const e of readers(g, nodes, g.edges.filter((x) => x.source === id && outs.includes(x.sourceHandle ?? "")))) {
         const n2 = nodes.get(e.target);
         const c = n2 && gpuConsumer(n2, api);
         if (c?.ok && c.name) res.consumers.push(c.name);
@@ -131,7 +152,7 @@ export function gpuResidency(graph: Graph): Map<string, Residency> {
 }
 
 /** The GPU memory the frames on (nodeId, output padId) are in, if any. */
-export function framesOnGpu(g: Graph, res: Map<string, Residency>, nodeId: string, padId: string): HwApi | undefined {
+export function framesOnGpu(g: Graph, res: Map<string, Residency>, nodeId: string, padId: string, depth = 0): HwApi | undefined {
   const n: GNode | undefined = g.nodes.find((x) => x.id === nodeId);
   if (!n) return undefined;
   if (n.data.kind === "input") {
@@ -143,7 +164,11 @@ export function framesOnGpu(g: Graph, res: Map<string, Residency>, nodeId: strin
     return !s || s.codec_type === "video" ? r.api : undefined;
   }
   // GPU filters always output frames in their API's memory: other frames are moved there in front of them
-  if (n.data.kind === "filter") return filterDefOf(n.data)?.gpu;
+  if (n.data.kind === "filter") {
+    if (!passesFrames(n)) return filterDefOf(n.data)?.gpu;
+    const e = g.edges.find((x) => x.target === n.id);
+    return e && depth < 200 ? framesOnGpu(g, res, e.source, e.sourceHandle ?? "", depth + 1) : undefined;
+  }
   return undefined;
 }
 
@@ -176,6 +201,7 @@ function wants(consumer: GNode): { api: HwApi; required: boolean } | undefined {
  */
 export function transferInto(g: Graph, res: Map<string, Residency>, consumer: GNode, src: { nodeId: string; padId: string }): Transfer | undefined {
   if (consumer.data.kind !== "filter" && consumer.data.kind !== "encoder") return undefined;
+  if (passesFrames(consumer)) return undefined;
   const on = framesOnGpu(g, res, src.nodeId, src.padId);
   const want = wants(consumer);
   if (on && on === want?.api) return undefined;

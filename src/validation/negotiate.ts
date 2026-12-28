@@ -79,7 +79,7 @@ export function negotiate(graph: Graph): Negotiation {
             if (f?.media !== "video") return f;
             // the serializer uploads other frames in front of a GPU filter and downloads GPU frames in front of a CPU one
             if (def.gpu && f.hw !== def.gpu) return { ...f, pix_fmt: filterUploadFormat(def, f.pix_fmt), hw: def.gpu };
-            if (!def.gpu && f.hw) return { ...f, hw: undefined };
+            if (!def.gpu && !def.anyMemory && f.hw) return { ...f, hw: undefined };
             return f;
           });
           const outs = def.transform ? def.transform(ins, n.data.params) : ins.slice(0, 1);

@@ -18,6 +18,7 @@ Video tutorials: https://github.com/ChrisPZone/ffmpegnodes/wiki
 - Encoder presets: x264, x265, SVT-AV1, VP9, ProRes, NVIDIA NVENC and Vulkan (H.264, HEVC, AV1); AAC, Opus, MP3, AC-3/E-AC-3, FLAC, ALAC and PCM
 - One parameters node can feed many encoders, e.g. five audio tracks with the same settings
 - GPU pipeline: CUDA or Vulkan decode, GPU filters (CUDA, Vulkan) and NVENC or Vulkan encode, keeping frames on the GPU
+- Switch to GPU: turn a CPU graph into a CUDA or Vulkan one with matching filters and encoder settings
 - **?** help for every filter, encoder and option, from the official ffmpeg docs (works offline)
 - Checks before running: formats along each wire, container compatibility, one-click fixes
 - Automatic letterbox detection and crop
@@ -113,6 +114,7 @@ Video tutorials: https://github.com/ChrisPZone/ffmpegnodes/wiki
 - **Codecs:** libx264/libx265, SVT-AV1 (AV1 on the CPU), VP9 (libvpx) and ProRes (prores_ks); NVIDIA NVENC (H.264, HEVC, AV1) with GPU selection; Vulkan Video (H.264, HEVC, AV1: constant QP, VBR, CBR, quality level); AAC, libfdk_aac, Opus, MP3, AC-3, E-AC-3, FLAC, ALAC and PCM (16/24-bit, 32-bit float); mov_text, srt, ass and WebVTT; plus stream copy.
 - **GPU pipeline:** CUDA decoding, Scale (CUDA) and every other `*_cuda` filter of your ffmpeg (`yadif_cuda`, `overlay_cuda`, `bilateral_cuda` …), then nvenc. Frames stay on the GPU whenever every step can use them. The palette lists the GPU filters under "GPU · CUDA" and "GPU · Vulkan", and the canvas and palette tag them with the API; the encoder picker groups its presets into CPU, NVIDIA NVENC and Vulkan.
   - **Vulkan:** Vulkan decoding, Frame interpolation (`fruc_vulkan`), Denoise NLM (`nlmeans_vulkan`), Scale (Vulkan) and every other `*_vulkan` filter of your ffmpeg, and the Vulkan encoders (`h264_vulkan`, `hevc_vulkan` …). The command uploads and downloads frames where they change between system, CUDA and Vulkan memory. Vulkan numbers GPUs in its own order, so the Input's GPU picker lists them that way.
+  - **Switch to GPU…** (toolbar) moves a graph built for the CPU to CUDA or Vulkan: decoding, every filter with a GPU version, and x264, x265 and SVT-AV1 encoders with the closest settings. It first lists what every node becomes: same result, approximate, or stays on the CPU and why. One undo brings the old graph back.
 - **Checks before running:**
   - Formats such as size, pixel format and sample rate are worked out along each wire.
   - Problems appear in the *Problems* tab.
@@ -209,6 +211,7 @@ cd src-tauri && cargo test
 | `src/wizard/` | recode wizard: dialog and graph builder with column layout |
 | `src/import/` | pasted command → graph: shell tokenizer, filtergraph parser, option parser, graph builder |
 | `src/ai/` | the text *Copy for AI* puts on the clipboard |
+| `src/gpu/` | "Switch to GPU…": maps CPU filters and encoder settings to CUDA and Vulkan |
 | `src/batch/` | batch runs: per-file preparation (probe, bars, sequence, EXR layer), GPU lanes, the queue |
 | `src/store/` | zustand store, duplicate, project files, autosave |
 | `src/ipc/` | typed Tauri bridge and the browser mock |

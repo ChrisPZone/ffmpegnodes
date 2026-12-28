@@ -56,7 +56,7 @@ Details live in `.claude/rules/*.md`. Each loads by itself when a file matching 
 - `scale-fit.md`: the Fit mode of the Scale nodes.
 - `preview.md`: Preview nodes and frame rendering. Preview-specific behaviour goes in `previewCommand`, not in `serialize`.
 - `hdr10plus.md`: HDR10+ measuring, inject and remux.
-- `gpu.md`: CUDA and Vulkan frames, uploads and downloads, GPU filters and encoders.
+- `gpu.md`: CUDA and Vulkan frames, uploads and downloads, GPU filters and encoders, worked-around ffmpeg bugs, "Switch to GPU…".
 - `undo.md`: undo steps. Every store action that changes nodes or edges calls `record()` first; background results pass `{ history: false }`.
 - `app-shell.md`: windows, autosave, in-app updates, the star notice, panel sizes, wheel zoom.
 - `ui.md`: UI text, media and GPU colours, changed-setting labels, CSS.

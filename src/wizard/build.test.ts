@@ -141,7 +141,7 @@ describe("recode wizard: generated graph", () => {
     expect(filters(g)).toEqual(["bwdif_cuda", "hqdn3d", "scale_cuda"]);
     const cmd = check(g);
     expect(cmd).toContain("-hwaccel cuda -hwaccel_output_format cuda");
-    expect(cmd).toMatch(/bwdif_cuda=mode=send_frame,hwdownload,format=nv12,hqdn3d=[^,]+,hwupload_cuda,scale_cuda=1920:-2/);
+    expect(cmd).toMatch(/bwdif_cuda=mode=send_frame,hwdownload,format=nv12,hqdn3d=[^,]+,format=nv12,hwupload_cuda,scale_cuda=1920:-2/);
   });
 
   it("normalizing loudness sets 48 kHz on the audio parameters", () => {

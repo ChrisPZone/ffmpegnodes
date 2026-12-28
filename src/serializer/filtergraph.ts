@@ -4,6 +4,7 @@
 // split/asplit, an unconsumed one is terminated with nullsink, and linear chains are joined
 // with "," instead of labels so the result reads like hand-written ffmpeg.
 import type { Diagnostic, FilterNodeData, GEdge, GNode, ParamValue } from "../model/types";
+import type { VideoFormat } from "../model/format";
 import { type FilterDef } from "../nodes/defs/filters";
 import { filterDefOf } from "../nodes/defs/generic";
 import { escapeFilterGraph, escapeOptionValue } from "./escape";
@@ -69,11 +70,14 @@ export function filterArgs(def: FilterDef, params: Record<string, ParamValue>, f
   return args ? `${ffName}=${args}` : ffName;
 }
 
-/** The filter text a node contributes: one filter, or a short chain via `def.build`. */
-export function filterText(def: FilterDef, params: Record<string, ParamValue>): string {
+/**
+ * The filter text a node contributes: one filter, or a short chain via `def.build`. `input` is the
+ * format of its first video input; the serializer always gives it.
+ */
+export function filterText(def: FilterDef, params: Record<string, ParamValue>, input?: VideoFormat): string {
   if (!def.build) return filterArgs(def, params);
   const values = { ...Object.fromEntries(def.params.map((p) => [p.name, p.default])), ...params };
-  return def.build(values, (ffName, only) => filterArgs(def, params, ffName, only));
+  return def.build(values, (ffName, only) => filterArgs(def, params, ffName, only), input);
 }
 
 /**
@@ -129,6 +133,8 @@ export class FilterGraphBuilder {
     private transfer: (consumerId: string, src: FrameSource) => string | undefined = () => undefined,
     /** Name every filter after its node (`tagInstances`), for the AI copy. */
     private instanceIds = false,
+    /** Format of the frames that reach a filter node's first input. */
+    private inputFormat: (node: GNode<FilterNodeData>) => VideoFormat | undefined = () => undefined,
   ) {}
 
   /** Pass a stream through `text` first (e.g. hwupload_cuda); returns the new stream. */
@@ -238,7 +244,7 @@ export class FilterGraphBuilder {
         this.pools.set(key(node.id, pad.id), [...outs]);
       }
     }
-    const text = filterText(def, node.data.params);
+    const text = filterText(def, node.data.params, this.inputFormat(node));
     this.stmts.push({ inputs, text: this.instanceIds ? tagInstances(text, node.id) : text, outputs: outLabels }, ...after);
     this.emitted.add(node.id);
     return true;

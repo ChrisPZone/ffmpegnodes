@@ -2,7 +2,7 @@
 // filter text; otherwise a generic node holds the filter, with its options when the help text
 // is known, else verbatim in its "Extra options".
 import type { Capabilities, FilterHelp, FilterNodeData, ParamValues } from "../model/types";
-import { FILTERS, type FilterDef, type FilterParamDef } from "../nodes/defs/filters";
+import { defaultParams, FILTERS, FILTERS_BY_ID, PLACEBO_TURNS, type FilterDef, type FilterParamDef } from "../nodes/defs/filters";
 import { GENERIC_ID, RAW_PARAM, genericDef } from "../nodes/defs/generic";
 import { FIT_MODE } from "../nodes/defs/scaleFit";
 import { escapeFilterGraph, escapeOptionValue } from "../serializer/escape";
@@ -112,14 +112,31 @@ const SIZE_ALIAS: Record<string, string> = { width: "w", height: "h" };
  */
 function fitFilter(def: FilterDef, f: FgFilter, positional: string[], want: Map<string, string> | undefined): FilterNodeData | undefined {
   if (!want || !def.params.some((p) => p.name === "mode")) return undefined;
-  const w = want.get("w");
-  const h = want.get("h");
-  if (!w || !h || !(/\b(iw|ih)\b/.test(w + h) || want.has("force_original_aspect_ratio"))) return undefined;
-  const nums = [...new Set([...`${w} ${h}`.matchAll(/\d+/g)].map((m) => Number(m[0])))].filter((n) => n >= 16);
-  if (!nums.length || nums.length > 4) return undefined;
+  if (!want.get("w") || !want.get("h")) return undefined;
+  const size = [{ key: "w", value: want.get("w")! }, { key: "h", value: want.get("h")! }];
   const rest = f.args.filter((a, k) => (a.key === undefined ? k >= 2 : !FIT_OPTIONS.has(a.key)));
-  const base = assignCurated(def, {}, rest);
-  if (!base) return undefined;
+  const others = assignCurated(def, {}, rest);
+  if (!others) return undefined;
+  const params = fitSize(
+    def,
+    size,
+    (p) => {
+      const got = reparse(filterText(def, p));
+      return got && got.name === f.name && sameArgs(want, byName(got.args, positional)) ? p : undefined;
+    },
+    others,
+    want.has("force_original_aspect_ratio"),
+  );
+  return params && { kind: "filter", defId: def.id, params };
+}
+
+/** Fit-mode params for these w / h options that `accept` takes, tried from the numbers in them. */
+function fitSize(def: FilterDef, size: FgArg[], accept: (p: ParamValues) => ParamValues | undefined, others: ParamValues = {}, box = false): ParamValues | undefined {
+  const text = size.map((a) => a.value).join(" ");
+  if (!box && !/\b(iw|ih)\b/.test(text)) return undefined;
+  const nums = [...new Set([...text.matchAll(/\d+/g)].map((m) => Number(m[0])))].filter((n) => n >= 16);
+  if (!nums.length || nums.length > 4) return undefined;
+  const base = { ...others };
   // w / h are not written in Fit mode: keep their defaults for a switch back to Width × height
   for (const p of def.params) if (p.name === "w" || p.name === "h") base[p.name] = p.default;
   const long = Math.max(...nums);
@@ -127,17 +144,75 @@ function fitFilter(def: FilterDef, f: FgFilter, positional: string[], want: Map<
     for (const divisible of ["2", "1", "4", "8", "16"])
       for (const upscale of [false, true]) {
         const params: ParamValues = { ...base, mode: FIT_MODE, long, short, upscale, divisible };
-        const got = reparse(filterText(def, params));
-        if (got && got.name === f.name && sameArgs(want, byName(got.args, positional))) return { kind: "filter", defId: def.id, params };
+        const ok = accept(params);
+        if (ok) return ok;
       }
   return undefined;
 }
 
+/** "trunc((in_w-100)/2)*2" → "in_w-100": what the GPU crop nodes write around an expression. */
+const uneven = (v: string) => /^trunc\(\((.*)\)\/2\)\*2$/.exec(v)?.[1] ?? v;
+const cropParams = (w: string, h: string, x: string, y: string): ParamValues => ({
+  w: uneven(w),
+  h: uneven(h),
+  x: x === "trunc((iw-ow)/4)*2" ? "" : uneven(x),
+  y: y === "trunc((ih-oh)/4)*2" ? "" : uneven(y),
+});
+
+/** Args without the constant ffmpegnodes always adds to libplacebo. */
+const placeboArgs = (f: FgFilter) => new Map(f.args.filter((a) => a.key !== undefined && !(a.key === "apply_dolbyvision" && /^(0|false)$/.test(a.value))).map((a) => [a.key!, a.value]));
+
+/** One of the Vulkan nodes that are made of libplacebo, when it renders exactly this filter. */
+function placeboFilter(f: FgFilter): FilterNodeData | undefined {
+  if (f.args.some((a) => a.key === undefined)) return undefined;
+  const want = placeboArgs(f);
+  const v = (k: string) => want.get(k) ?? "";
+  const matches = (defId: string, params: ParamValues): FilterNodeData | undefined => {
+    const got = reparse(filterText(FILTERS_BY_ID[defId], params));
+    return got && sameArgs(want, placeboArgs(got)) ? { kind: "filter", defId, params } : undefined;
+  };
+  for (const dir of Object.keys(PLACEBO_TURNS)) {
+    const turn = matches("transpose_vulkan", { dir });
+    if (turn) return turn;
+  }
+  // only a pixel format: a Scale node that keeps the size
+  if (want.size === 1 && /^(nv12|p010le)$/.test(v("format"))) {
+    return { kind: "filter", defId: "scale_vulkan", params: { ...defaultParams(FILTERS_BY_ID.scale_vulkan.params), w: "iw", h: "ih", format: v("format") } };
+  }
+  if (want.has("lut")) return matches("lut3d_vulkan", { lut: v("lut") });
+  if (want.has("crop_w")) return matches("crop_vulkan", cropParams(v("w"), v("h"), v("crop_x"), v("crop_y")));
+  if (want.has("pos_w")) return matches("pad_vulkan", { w: v("w"), h: v("h"), x: v("pos_x"), y: v("pos_y"), color: v("fillcolor") });
+  if (!want.has("w") || !want.has("h")) return undefined;
+  const def = FILTERS_BY_ID.scale_vulkan;
+  const rest: ParamValues = { format: v("format"), scaler: v("downscaler") };
+  const text = f.args.filter((a) => a.key === "w" || a.key === "h");
+  const fit = fitSize(def, text, (params) => matches("scale_vulkan", { ...params, ...rest })?.params);
+  return fit ? { kind: "filter", defId: "scale_vulkan", params: fit } : matches("scale_vulkan", { mode: "size", w: v("w"), h: v("h"), ...rest });
+}
+
+/**
+ * `crop` right in front of scale_cuda works on CUDA frames: it is the Crop (CUDA) node.
+ * `scaled`: the scaler also resizes, so it stays a node of its own. Undefined when the two can't
+ * be told apart (iw / ih after a GPU crop still mean the uncropped size).
+ */
+export function cudaCrop(crop: FgFilter, scale: FgFilter): { data: FilterNodeData; scaled: boolean } | undefined {
+  const c = byName(crop.args, ["w", "h", "x", "y"], { out_w: "w", out_h: "h" });
+  const s = byName(scale.args, ["w", "h"], SIZE_ALIAS);
+  if (!c || !s || [...c.keys()].some((k) => !["w", "h", "x", "y"].includes(k))) return undefined;
+  const w = c.get("w") ?? "iw";
+  const h = c.get("h") ?? "ih";
+  const data: FilterNodeData = { kind: "filter", defId: "crop_cuda", params: cropParams(w, h, c.get("x") ?? "", c.get("y") ?? "") };
+  if (s.size === 2 && s.get("w") === w && s.get("h") === h) return { data, scaled: false };
+  const fixed = (v: string | undefined) => v !== undefined && /^\d+$/.test(v);
+  return fixed(s.get("w")) && fixed(s.get("h")) ? { data, scaled: true } : undefined;
+}
+
 /** A curated node that renders exactly this filter, if there is one. */
 export function curatedFilter(filter: FgFilter): FilterNodeData | undefined {
+  if (filter.name === "libplacebo") return placeboFilter(filter);
   for (const def of FILTERS) {
     const f = def.params.some((p) => p.name === "long") ? { ...filter, args: filter.args.map((a) => (a.key && SIZE_ALIAS[a.key] ? { ...a, key: SIZE_ALIAS[a.key] } : a)) } : filter;
-    if (def.id === "letterbox" || (def.ffName !== f.name && !def.build)) continue;
+    if (def.id === "letterbox" || def.id === "crop_cuda" || def.ffName === "libplacebo" || (def.ffName !== f.name && !def.build)) continue;
     const positional = def.params.filter((p) => p.positional && !p.ui).map((p) => p.name);
     const want = byName(f.args, positional);
     if (def.ffName === f.name) {

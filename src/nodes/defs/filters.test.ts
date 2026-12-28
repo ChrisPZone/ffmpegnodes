@@ -162,7 +162,7 @@ describe("palette search", () => {
 
   it("ranks label matches first and requires every word", () => {
     expect(labels("scale")[0]).toBe("filter:scale");
-    expect(labels("scale cuda")).toEqual(["filter:scale_cuda"]);
+    expect(labels("scale cuda")[0]).toBe("filter:scale_cuda");
     expect(labels("zzzz")).toEqual([]);
   });
 
@@ -177,8 +177,10 @@ describe("palette search", () => {
   it("lists GPU filters per API with a badge instead of the name suffix", () => {
     const gpu = (id: string) => paletteSections().find((s) => s.id === id)!;
     expect(gpu("video:CUDA")).toMatchObject({ title: "GPU · CUDA (NVIDIA)" });
-    expect(gpu("video:CUDA").items.map((i) => `${i.label}:${i.gpu}`)).toEqual(["Scale:cuda", "Deinterlace:cuda", "Rotate / Flip:cuda", "Pad:cuda"]);
-    expect(gpu("video:Vulkan").items.map((i) => `${i.label}:${i.gpu}`)).toEqual(["Scale:vulkan", "Frame interpolation:vulkan", "Denoise NLM:vulkan"]);
+    expect(gpu("video:CUDA").items.map((i) => `${i.label}:${i.gpu}`)).toEqual(["Scale:cuda", "Deinterlace:cuda", "Rotate / Flip:cuda", "Pad:cuda", "Crop:cuda", "Overlay:cuda", "Pick thumbnail:cuda"]);
+    expect(gpu("video:Vulkan").items.map((i) => `${i.label}:${i.gpu}`)).toEqual([
+      "Scale:vulkan", "Crop:vulkan", "Rotate / Flip:vulkan", "Pad:vulkan", "LUT 3D:vulkan", "Deinterlace:vulkan", "Overlay:vulkan", "Crossfade:vulkan", "Frame interpolation:vulkan", "Denoise NLM:vulkan",
+    ]);
     expect(matchItems("scale vulkan").map((i) => i.key)[0]).toBe("filter:scale_vulkan");
   });
 

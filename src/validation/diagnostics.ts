@@ -10,7 +10,7 @@ import { letterboxDiagnostics, LETTERBOX_ID } from "../model/letterbox";
 import { isSequencePattern, toFramePattern } from "../model/sequence";
 import { DEFAULT_AUTO_NAME, encoderDefaults, getPads, HDR10PLUS_FRAMES, HDR10PLUS_IN, hdr10plusCopySource, nodeTitle, PARAMS_PAD, parseInputPad } from "../nodes/defs";
 import { parseCrop } from "../serializer/hdr10plus";
-import { filterDefOf } from "../nodes/defs/generic";
+import { filterDefOf, readsPadding } from "../nodes/defs/generic";
 import { DEEP_IMAGE_PIX_FMT, EIGHT_BIT_IMAGE_FMTS, getEncoderSchema, isParamVisible, withDefaults } from "../nodes/defs/encoders";
 import type { SerializeResult } from "../serializer";
 import { checkCompat, checkImageCodec, extensionOf, IMAGE_EXT_CODEC, isMp4Family, resolveFormat } from "./compat";
@@ -80,6 +80,18 @@ export function validate(graph: Graph, ser: SerializeResult, neg: Negotiation, c
       const e = g.edges.find((x) => x.target === n.id);
       const f = e ? neg.padFormat(e.source, e.sourceHandle ?? "") : undefined;
       out.push(...letterboxDiagnostics(g, n as GNode<typeof d>, f?.media === "video" ? f : undefined));
+    }
+    if (d.kind === "filter" && d.generic) {
+      const e = g.edges.find((x) => x.target === n.id);
+      const f = e ? neg.padFormat(e.source, e.sourceHandle ?? "") : undefined;
+      if (f?.media === "video" && f.hw === "vulkan" && readsPadding(d.generic.name, f)) {
+        const other = d.generic.name === "scale_vulkan" ? "Scale (Vulkan)" : d.generic.name === "chromaber_vulkan" ? "" : "Rotate / Flip (Vulkan)";
+        out.push({
+          severity: "warning",
+          nodeId: n.id,
+          message: `${d.generic.name} reads the padding of ${f.pix_fmt} frames as picture at ${f.width}×${f.height}, which shifts the image by a few pixels.${other ? ` Use ${other} instead.` : ""}`,
+        });
+      }
     }
     if (d.kind === "filter" && d.generic?.error) {
       out.push({ severity: "warning", nodeId: n.id, message: `Could not read the options of "${d.generic.name}" (${d.generic.error}). Only "Extra options" can be set.` });
@@ -333,6 +345,8 @@ function transferSetBy(d: FilterNodeData): string | undefined | null {
     case "colorspace":
       return p("trc") ?? p("all") ?? null;
     case "libplacebo":
+      // the Vulkan geometry nodes are made of it and leave the transfer alone
+      if (d.defId !== "generic" && d.defId !== "lut3d_vulkan") return null;
       return p("color_trc") ?? undefined;
   }
   return OPAQUE_TRANSFER.has(name) ? undefined : null;

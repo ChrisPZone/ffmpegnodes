@@ -13,7 +13,7 @@ describe("Scale Fit mode", () => {
   it("keeps the width × height mode as it was", () => {
     expect(text("scale", {})).toBe("scale=1920:-2");
     expect(text("scale_cuda", {})).toBe("scale_cuda=1920:-2");
-    expect(text("scale_vulkan", {})).toBe("scale_vulkan=w=1920:h=-2");
+    expect(text("scale_vulkan", {})).toBe("libplacebo=w=1920:h=-2:upscaler=catmull_rom:downscaler=catmull_rom:disable_linear=1:apply_dolbyvision=0");
   });
 
   it("writes a box no larger than the source for scale and scale_cuda", () => {
@@ -26,9 +26,9 @@ describe("Scale Fit mode", () => {
 
   it("writes the same box calculation out for scale_vulkan", () => {
     expect(text("scale_vulkan", fit(1280))).toBe(
-      "scale_vulkan=w=min(round(min(1280\\,ih)*iw/ih/2)\\,trunc(min(1280\\,iw)/2))*2:h=min(round(min(1280\\,iw)*ih/iw/2)\\,trunc(min(1280\\,ih)/2))*2",
+      "libplacebo=w=min(round(min(1280\\,ih)*iw/ih/2)\\,trunc(min(1280\\,iw)/2))*2:h=min(round(min(1280\\,iw)*ih/iw/2)\\,trunc(min(1280\\,ih)/2))*2:upscaler=catmull_rom:downscaler=catmull_rom:disable_linear=1:apply_dolbyvision=0",
     );
-    expect(text("scale_vulkan", fit(1280, { divisible: "1", upscale: true }))).toBe("scale_vulkan=w=min(round(1280*iw/ih)\\,1280):h=min(round(1280*ih/iw)\\,1280)");
+    expect(text("scale_vulkan", fit(1280, { divisible: "1", upscale: true }))).toBe("libplacebo=w=min(round(1280*iw/ih)\\,1280):h=min(round(1280*ih/iw)\\,1280):upscaler=catmull_rom:downscaler=catmull_rom:disable_linear=1:apply_dolbyvision=0");
   });
 
   it("ignores a short limit that is empty, zero or larger than the long one", () => {
@@ -101,13 +101,13 @@ describe("Scale Fit mode", () => {
   it("follows the pixel aspect of the stream", () => {
     const pal = formatFromStream({ index: 0, codec_type: "video", width: 720, height: 576, sample_aspect_ratio: "64:45" }) as VideoFormat;
     const run = (id: string, p: Record<string, string | number | boolean>, f = pal) => def(id).transform!([f], params(id, p))[0] as VideoFormat;
+    expect(run("scale_vulkan", { w: "1024", h: "576" }).sar ?? 1).toBeCloseTo(1, 9);
     for (const id of ["scale", "scale_cuda"]) {
       expect(run(id, fit(1920, { reset_sar: true })), id).toMatchObject({ width: 1024, height: 576 });
       expect(run(id, fit(1920, { reset_sar: true })).sar, id).toBeUndefined();
       // stretched to the display size without reset_sar: ffmpeg makes the pixels square
       expect(run(id, { w: "1024", h: "576" }).sar ?? 1, id).toBeCloseTo(1, 9);
     }
-    expect(run("scale_vulkan", { w: "1024", h: "576" }).sar).toBe(pal.sar);
     expect(run("transpose", {}).sar).toBeCloseTo(45 / 64, 9);
     expect(run("setsar", { r: "1" }).sar).toBeUndefined();
     expect(run("setsar", { mode: "dar", r: "4/3" }).sar).toBeCloseTo(16 / 15, 9);

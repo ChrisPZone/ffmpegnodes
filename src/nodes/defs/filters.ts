@@ -1,9 +1,10 @@
 // Hand-written definitions for the common filters. The long tail will come from a generic
 // filter node generated from `ffmpeg -filters` / `ffmpeg -h filter=<name>`.
-import { type AudioFormat, type HwApi, type StreamFormat, type VideoFormat, cleanSar, parseRatio } from "../../model/format";
+import { type AudioFormat, type HwApi, type StreamFormat, type VideoFormat, cleanSar, parseRatio, ratioText } from "../../model/format";
 import type { PadDef, ParamDef, ParamValues } from "../../model/types";
 import { escapeFilterGraph, escapeOptionValue } from "../../serializer/escape";
 import { FIT_PARAMS, RESET_SAR_PARAM, SCALE_MODE_PARAM, fitOptions, fitSettings, fitSize, isFit, sizeOnly } from "./scaleFit";
+import { evalSize } from "./sizeExpr";
 
 export interface FilterParamDef extends ParamDef {
   /** Emitted without "key=" in declaration order (until the first empty positional). */
@@ -72,14 +73,17 @@ export interface FilterDef {
   outputs: (p: ParamValues) => PadDef[];
   /** Runs on the GPU: needs input frames in this API's memory and keeps them there. */
   gpu?: HwApi;
+  /** Never touches the pixels: frames pass through in system or GPU memory, wherever they are. */
+  anyMemory?: true;
   /** Output formats from input formats; undefined entries mean "unknown". */
   transform?: (ins: (StreamFormat | undefined)[], p: ParamValues) => (StreamFormat | undefined)[];
   /**
    * Custom filter text (a short chain, or a filter name chosen by a param). `args(name, only)`
    * renders this def's (non-ui, visible) params under `name`, optionally only the listed ones.
-   * `p` has defaults filled in.
+   * `p` has defaults filled in. `input` is the format of the first video input; it is missing
+   * outside the serializer (command import, tests).
    */
-  build?: (p: ParamValues, args: (ffName: string, only?: string[]) => string) => string;
+  build?: (p: ParamValues, args: (ffName: string, only?: string[]) => string, input?: VideoFormat) => string;
 }
 
 const vIn = (id = "in", label = "in"): PadDef => ({ id, label, type: { domain: "frames", media: "video" } });
@@ -125,19 +129,22 @@ function scaleBuild(ffName: string, kind: "box" | "expr", others: string[]): Non
 /** A Scale node's output size and pixel aspect: Fit mode, or w/h with -1/-n. */
 function scaledSize(f: VideoFormat, p: ParamValues): Pick<VideoFormat, "width" | "height" | "sar"> {
   if (isFit(p)) {
-    if (!f.width || !f.height) return { width: undefined, height: undefined, sar: undefined };
+    if (!f.width || !f.height) return { width: undefined, height: undefined, sar: p.reset_sar === true ? undefined : f.sar };
     const size = fitSize(fitSettings(p), f.width, f.height, f.sar);
     return { ...size, sar: p.reset_sar === true ? undefined : scaledSar(f, size) };
   }
-  const w = num(p.w);
-  const h = num(p.h);
+  const w = evalSize(p.w, f.width, f.height);
+  const h = evalSize(p.h, f.width, f.height);
   const size = { width: scaleDim(w, h, f.width, f.height), height: scaleDim(h, w, f.height, f.width) };
   return { ...size, sar: scaledSar(f, size) };
 }
 
-/** scale keeps the display aspect ratio, so the pixel aspect takes up the difference. */
+/**
+ * scale keeps the display aspect ratio, so the pixel aspect takes up the difference. With an
+ * unknown size the input's is the best guess: most size expressions keep the shape.
+ */
 function scaledSar(f: VideoFormat, out: { width?: number; height?: number }): number | undefined {
-  if (!f.width || !f.height || !out.width || !out.height) return undefined;
+  if (!f.width || !f.height || !out.width || !out.height) return f.sar;
   return cleanSar(((out.height * f.width) / (out.width * f.height)) * (f.sar ?? 1));
 }
 
@@ -173,6 +180,99 @@ const PAN_PRESETS: Record<string, { text: string; channels?: number }> = {
   right: { text: "pan=mono|c0=c1", channels: 1 },
   swap: { text: "pan=stereo|c0=c1|c1=c0", channels: 2 },
 };
+
+// ---------------------------------------------------------------- GPU geometry
+
+/**
+ * libplacebo does the Vulkan geometry: the *_vulkan filters read the padding of nv12 frames as
+ * picture (see `readsPadding`) and can't convert pixel formats. Dolby Vision metadata is left
+ * alone, as in the CPU filters.
+ */
+const placebo = (...options: string[]) => `libplacebo=${[...options, "apply_dolbyvision=0"].join(":")}`;
+
+/**
+ * pad_cuda and libplacebo change the pixel aspect ratio when the frame's shape changes, as if the
+ * picture had been stretched. Crop and pad don't stretch, so it is set back to the input's.
+ */
+const keepSar = (input?: VideoFormat) => (input ? `,setsar=${ratioText(input.sar ?? 1)}` : "");
+
+/**
+ * Crop options as expressions both `crop` and a scaler understand. On GPU frames `crop` only marks
+ * the area and nothing rounds it to whole chroma samples, so sizes and offsets are made even here.
+ */
+export function gpuCropBox(p: ParamValues): { w: string; h: string; x: string; y: string } {
+  const even = (v: unknown, whole: string) => {
+    const t = String(v ?? "").trim();
+    if (t === "" || t === whole || t === `in_${whole[1]}` || t === `i${whole[1]}`) return whole;
+    const n = num(t);
+    return n !== undefined ? String(Math.floor(n / 2) * 2) : `trunc((${t})/2)*2`;
+  };
+  return {
+    w: even(p.w, "iw"),
+    h: even(p.h, "ih"),
+    x: String(p.x ?? "").trim() ? even(p.x, "0") : "trunc((iw-ow)/4)*2",
+    y: String(p.y ?? "").trim() ? even(p.y, "0") : "trunc((ih-oh)/4)*2",
+  };
+}
+
+/** The crop as filter text. CUDA has no crop filter: the scaler copies the marked area, at its own size. */
+function gpuCrop(api: HwApi, box: { w: string; h: string; x: string; y: string }, input?: VideoFormat): string {
+  const [w, h, x, y] = [box.w, box.h, box.x, box.y].map(esc);
+  if (api === "cuda") return `crop=${w}:${h}:${x}:${y},scale_cuda=${w}:${h}`;
+  return placebo(`w=${w}`, `h=${h}`, `crop_w=${w}`, `crop_h=${h}`, `crop_x=${x}`, `crop_y=${y}`) + keepSar(input);
+}
+
+/** The bars as a crop box; a pixel more is cut where a bar is odd, as 4:2:0 needs even edges. */
+export function letterboxBox(p: ParamValues) {
+  const b = letterboxBars(p);
+  const even = (n: number) => Math.floor(n / 2) * 2;
+  const dw = Math.ceil((b.left + b.right) / 2) * 2;
+  const dh = Math.ceil((b.top + b.bottom) / 2) * 2;
+  return { w: dw ? `iw-${dw}` : "iw", h: dh ? `ih-${dh}` : "ih", x: String(even(b.left)), y: String(even(b.top)), dw, dh };
+}
+
+const CROP_PARAMS: FilterParamDef[] = [
+  { name: "w", label: "Width", type: "string", default: "in_w", ui: true, face: true, doc: { filter: "crop", option: "w" } },
+  { name: "h", label: "Height", type: "string", default: "in_h", ui: true, face: true, doc: { filter: "crop", option: "h" } },
+  { name: "x", label: "X", type: "string", default: "", placeholder: "centered", ui: true, doc: { filter: "crop", option: "x" } },
+  { name: "y", label: "Y", type: "string", default: "", placeholder: "centered", ui: true, doc: { filter: "crop", option: "y" } },
+];
+
+const croppedSize = (f: VideoFormat, p: ParamValues) => {
+  const side = (v: unknown, whole: string, size?: number) => {
+    if (v === whole || v === `in_${whole[1]}`) return size;
+    const n = evalSize(v, f.width, f.height);
+    return n === undefined ? undefined : Math.floor(n / 2) * 2;
+  };
+  return { width: side(p.w, "iw", f.width), height: side(p.h, "ih", f.height) };
+};
+
+const TURNS = opts(
+  ["clock", "90° clockwise"],
+  ["cclock", "90° counter-clockwise"],
+  ["reversal", "180°"],
+  ["hflip", "mirror horizontally"],
+  ["vflip", "mirror vertically"],
+  ["clock_flip", "90° clockwise + flip"],
+  ["cclock_flip", "90° counter-clockwise + flip"],
+);
+
+/** libplacebo's options for each direction; it mirrors by cropping backwards. */
+export const PLACEBO_TURNS: Record<string, string> = {
+  clock: "rotate=90",
+  cclock: "rotate=270",
+  reversal: "rotate=180",
+  hflip: "crop_x=iw:crop_w=-iw",
+  vflip: "crop_y=ih:crop_h=-ih",
+  clock_flip: "rotate=90:crop_y=ih:crop_h=-ih",
+  cclock_flip: "rotate=90:crop_x=iw:crop_w=-iw",
+};
+
+const turned = (f: VideoFormat, dir: unknown): VideoFormat =>
+  ["reversal", "hflip", "vflip"].includes(String(dir)) ? f : { ...f, width: f.height, height: f.width, sar: f.sar && 1 / f.sar };
+
+/** Crossfades xfade_vulkan has under the same name. Not slideright and slidedown: it puts the old clip in the wrong place (FFmpeg N-129980). */
+export const XFADE_VULKAN = ["fade", "dissolve", "wipeleft", "wiperight", "wipeup", "wipedown", "slideleft", "slideup", "circleopen", "circleclose", "pixelize"];
 
 export const FILTERS: FilterDef[] = [
   // ------------------------------------------------------------ video: geometry
@@ -240,8 +340,8 @@ export const FILTERS: FilterDef[] = [
     outputs: () => [vOut()],
     transform: ([i], p) => {
       const f = asVideo(i);
-      const w = p.w === "in_w" ? f.width : num(p.w);
-      const h = p.h === "in_h" ? f.height : num(p.h);
+      const w = evalSize(p.w, f.width, f.height);
+      const h = evalSize(p.h, f.width, f.height);
       return [{ ...f, width: w, height: h }];
     },
   },
@@ -258,6 +358,15 @@ export const FILTERS: FilterDef[] = [
         { name: use, label, type: "bool", default: true, ui: true, description: `Detect and crop the ${side} bar.` },
         { name: side, label: `${label} bar (px)`, type: "int", default: 0, min: 0, face: true, doc: false, visibleIf: (v) => v[use] !== false },
       ]),
+      {
+        name: "runOn",
+        label: "Run on",
+        type: "enum",
+        default: "",
+        ui: true,
+        options: opts(["", "CPU"], ["cuda", "CUDA (NVIDIA GPU)"], ["vulkan", "Vulkan (GPU)"]),
+        description: "Where the bars are cropped. On a GPU, frames can stay in its memory. Detecting the bars works the same either way.",
+      },
       { name: "samples", label: "Frames to sample", type: "int", default: 9, min: 1, max: 50, ui: true, description: "Detection: how many frames to grab." },
       { name: "startPct", label: "From (%)", type: "float", default: 10, min: 0, max: 100, step: 1, ui: true, description: "Detection: skip intros and logos before this point." },
       { name: "endPct", label: "To (%)", type: "float", default: 90, min: 0, max: 100, step: 1, ui: true, description: "Detection: skip credits after this point." },
@@ -357,6 +466,7 @@ export const FILTERS: FilterDef[] = [
     ffName: "setsar",
     label: "Set aspect ratio",
     media: "video",
+    anyMemory: true,
     category: "Geometry",
     keywords: ["sar", "dar", "aspect", "anamorphic", "pixel aspect"],
     description: "Set the pixel (SAR) or display (DAR) aspect ratio flag without resizing.",
@@ -380,6 +490,7 @@ export const FILTERS: FilterDef[] = [
     ffName: "fps",
     label: "Frame rate",
     media: "video",
+    anyMemory: true,
     category: "Time",
     keywords: ["framerate", "fps", "cfr"],
     description: "Convert to a constant frame rate by dropping/duplicating frames.",
@@ -393,6 +504,7 @@ export const FILTERS: FilterDef[] = [
     ffName: "trim",
     label: "Trim",
     media: "video",
+    anyMemory: true,
     category: "Time",
     keywords: ["cut", "clip", "segment", "start", "end"],
     description: "Keep only a section (times in seconds or hh:mm:ss). Timestamps are reset to start at 0.",
@@ -410,6 +522,7 @@ export const FILTERS: FilterDef[] = [
     ffName: "setpts",
     label: "Speed",
     media: "video",
+    anyMemory: true,
     category: "Time",
     keywords: ["setpts", "fast forward", "slow motion", "timelapse", "tempo"],
     description: "Play faster (2 = double speed) or slower (0.5) by retiming frames. Use Tempo for the audio.",
@@ -892,35 +1005,238 @@ export const FILTERS: FilterDef[] = [
     ],
     inputs: () => [vIn()],
     outputs: () => [vOut()],
+    build: (_p, args, input) => args("pad_cuda") + keepSar(input),
     transform: ([i], p) => {
       const f = asVideo(i);
       return [{ ...f, width: p.w === "iw" ? f.width : num(p.w), height: p.h === "ih" ? f.height : num(p.h), hw: "cuda" }];
     },
   },
   {
+    id: "crop_cuda",
+    ffName: "scale_cuda",
+    label: "Crop (CUDA)",
+    media: "video",
+    category: "CUDA",
+    keywords: ["crop", "cut", "trim edges", "region", "nvidia", "gpu", "cuda"],
+    gpu: "cuda",
+    description: "Crop to w×h at x,y (defaults to centered) on an NVIDIA GPU. Sizes and offsets become even.",
+    params: CROP_PARAMS,
+    inputs: () => [vIn()],
+    outputs: () => [vOut()],
+    build: (p, _args, input) => gpuCrop("cuda", gpuCropBox(p), input),
+    transform: ([i], p) => {
+      const f = asVideo(i);
+      return [{ ...f, ...croppedSize(f, p), hw: "cuda" }];
+    },
+  },
+  {
+    id: "overlay_cuda",
+    ffName: "overlay_cuda",
+    label: "Overlay (CUDA)",
+    media: "video",
+    category: "CUDA",
+    keywords: ["watermark", "logo", "picture in picture", "pip", "nvidia", "gpu", "cuda"],
+    gpu: "cuda",
+    description: "Draw the second input on top of the first at x,y on an NVIDIA GPU. Both need the same pixel format.",
+    params: [
+      { name: "x", label: "X", type: "string", default: "0", always: true, face: true },
+      { name: "y", label: "Y", type: "string", default: "0", always: true, face: true },
+    ],
+    inputs: () => [vIn("main", "main"), vIn("overlay", "overlay")],
+    outputs: () => [vOut()],
+    transform: ([main]) => [{ ...asVideo(main), hw: "cuda" }],
+  },
+  {
+    id: "thumbnail_cuda",
+    ffName: "thumbnail_cuda",
+    label: "Pick thumbnail (CUDA)",
+    media: "video",
+    category: "CUDA",
+    keywords: ["poster", "preview", "frame", "still", "representative", "nvidia", "gpu", "cuda"],
+    gpu: "cuda",
+    description: "Pick the most representative frame of every N frames on an NVIDIA GPU.",
+    params: [{ name: "n", label: "Batch size", type: "int", default: 100, min: 2, max: 1000, face: true }],
+    inputs: () => [vIn()],
+    outputs: () => [vOut()],
+    transform: ([i]) => [{ ...asVideo(i), hw: "cuda" }],
+  },
+  {
     id: "scale_vulkan",
-    ffName: "scale_vulkan",
+    ffName: "libplacebo",
     label: "Scale (Vulkan)",
     media: "video",
     category: "Vulkan",
-    keywords: ["resize", "gpu", "vulkan", "amd", "intel", "nvidia"],
+    keywords: ["resize", "format", "p010", "libplacebo", "gpu", "vulkan", "amd", "intel", "nvidia"],
     gpu: "vulkan",
-    description: "Resize on the GPU with Vulkan. Frames stay in GPU memory for other Vulkan filters and Vulkan encoders. Fit limits the longest edge.",
+    description: "Resize and/or convert the pixel format on the GPU with Vulkan (libplacebo). Frames stay in GPU memory for other Vulkan filters and Vulkan encoders. Fit limits the longest edge.",
     params: [
       SCALE_MODE_PARAM,
       sizeOnly({ name: "w", label: "Width", type: "string", default: "1920", always: true, face: true, description: "-2 keeps the aspect ratio (even)." }),
       sizeOnly({ name: "h", label: "Height", type: "string", default: "-2", always: true, face: true, description: "-2 keeps the aspect ratio (even)." }),
       ...FIT_PARAMS,
-      { name: "scaler", label: "Algorithm", type: "enum", default: "bilinear", options: opts(["bilinear", "bilinear (default)"], ["nearest", "nearest (pixel art)"]), doc: false },
+      { name: "format", label: "Pixel format", type: "enum", default: "", options: [{ value: "", label: "keep" }, ...opts("nv12", ["p010le", "p010le (10-bit)"])] },
+      {
+        name: "scaler",
+        label: "Algorithm",
+        type: "enum",
+        default: "catmull_rom",
+        ui: true,
+        options: opts(["catmull_rom", "bicubic (default)"], "lanczos", ["spline36", "spline"], "bilinear", ["nearest", "nearest (pixel art)"]),
+        doc: { option: "downscaler" },
+      },
     ],
     inputs: () => [vIn()],
     outputs: () => [vOut()],
-    build: scaleBuild("scale_vulkan", "expr", ["scaler"]),
+    build: (p) => {
+      const size = isFit(p) ? [fitOptions(fitSettings(p), "expr")] : [`w=${esc(String(p.w))}`, `h=${esc(String(p.h))}`];
+      const scaler = String(p.scaler || "catmull_rom");
+      // disable_linear: scale the stored values like the CPU scaler does, not linear light
+      return placebo(...size, ...(p.format ? [`format=${p.format}`] : []), `upscaler=${scaler}`, `downscaler=${scaler}`, "disable_linear=1");
+    },
     transform: ([i], p) => {
       const f = asVideo(i);
-      // unlike the other two, scale_vulkan passes the pixel aspect on unchanged
-      return [{ ...f, ...scaledSize(f, p), sar: f.sar, hw: "vulkan" }];
+      return [{ ...f, ...scaledSize(f, p), pix_fmt: p.format ? String(p.format) : f.pix_fmt, hw: "vulkan" }];
     },
+  },
+  {
+    id: "crop_vulkan",
+    ffName: "libplacebo",
+    label: "Crop (Vulkan)",
+    media: "video",
+    category: "Vulkan",
+    keywords: ["crop", "cut", "trim edges", "region", "libplacebo", "gpu", "vulkan"],
+    gpu: "vulkan",
+    description: "Crop to w×h at x,y (defaults to centered) on the GPU with Vulkan. Sizes and offsets become even.",
+    params: CROP_PARAMS,
+    inputs: () => [vIn()],
+    outputs: () => [vOut()],
+    build: (p, _args, input) => gpuCrop("vulkan", gpuCropBox(p), input),
+    transform: ([i], p) => {
+      const f = asVideo(i);
+      return [{ ...f, ...croppedSize(f, p), hw: "vulkan" }];
+    },
+  },
+  {
+    id: "transpose_vulkan",
+    ffName: "libplacebo",
+    label: "Rotate / Flip (Vulkan)",
+    media: "video",
+    category: "Vulkan",
+    keywords: ["transpose", "rotate", "portrait", "orientation", "flip", "mirror", "180", "libplacebo", "gpu", "vulkan"],
+    gpu: "vulkan",
+    description: "Rotate by 90° or 180°, or mirror, on the GPU with Vulkan. 90° turns swap width and height.",
+    params: [{ name: "dir", label: "Direction", type: "enum", default: "clock", ui: true, face: true, options: TURNS, doc: { option: "rotate" } }],
+    inputs: () => [vIn()],
+    outputs: () => [vOut()],
+    build: (p) => placebo(PLACEBO_TURNS[String(p.dir)] ?? PLACEBO_TURNS.clock),
+    transform: ([i], p) => [{ ...turned(asVideo(i), p.dir), hw: "vulkan" }],
+  },
+  {
+    id: "pad_vulkan",
+    ffName: "libplacebo",
+    label: "Pad (Vulkan)",
+    media: "video",
+    category: "Vulkan",
+    keywords: ["letterbox", "pillarbox", "border", "black bars", "canvas", "pad", "libplacebo", "gpu", "vulkan"],
+    gpu: "vulkan",
+    description: "Place the video on a larger canvas (centered by default) on the GPU with Vulkan, e.g. 4:3 inside 1920×1080.",
+    params: [
+      { name: "w", label: "Width", type: "string", default: "1920", ui: true, face: true, doc: { filter: "pad", option: "width" } },
+      { name: "h", label: "Height", type: "string", default: "1080", ui: true, face: true, doc: { filter: "pad", option: "height" } },
+      { name: "x", label: "X", type: "string", default: "(ow-iw)/2", ui: true, doc: { filter: "pad", option: "x" } },
+      { name: "y", label: "Y", type: "string", default: "(oh-ih)/2", ui: true, doc: { filter: "pad", option: "y" } },
+      { name: "color", label: "Color", type: "string", default: "black", ui: true, doc: { filter: "pad", option: "color" } },
+    ],
+    inputs: () => [vIn()],
+    outputs: () => [vOut()],
+    build: (p, _args, input) => {
+      const v = (k: string) => esc(String(p[k]));
+      return placebo(`w=${v("w")}`, `h=${v("h")}`, `pos_x=${v("x")}`, `pos_y=${v("y")}`, "pos_w=iw", "pos_h=ih", `fillcolor=${v("color") || "black"}`) + keepSar(input);
+    },
+    transform: ([i], p) => {
+      const f = asVideo(i);
+      return [{ ...f, width: p.w === "iw" ? f.width : num(p.w), height: p.h === "ih" ? f.height : num(p.h), hw: "vulkan" }];
+    },
+  },
+  {
+    id: "lut3d_vulkan",
+    ffName: "libplacebo",
+    label: "LUT 3D (Vulkan)",
+    media: "video",
+    category: "Vulkan",
+    keywords: ["cube", "lut", "look", "grade", "log", "libplacebo", "gpu", "vulkan"],
+    gpu: "vulkan",
+    description: "Apply a .cube 3D LUT file on the GPU with Vulkan.",
+    params: [{ name: "lut", label: "LUT file", type: "file", default: "", face: true, fileFilters: [{ name: "3D LUT", extensions: ["cube"] }] }],
+    inputs: () => [vIn()],
+    outputs: () => [vOut()],
+    // the LUT works on RGB; without lut_type it would be applied to the YUV values
+    build: (_p, args) => (args("libplacebo") === "libplacebo" ? placebo() : `${args("libplacebo")}:lut_type=normalized:apply_dolbyvision=0`),
+    transform: ([i]) => [{ ...asVideo(i), hw: "vulkan" }],
+  },
+  {
+    id: "bwdif_vulkan",
+    ffName: "bwdif_vulkan",
+    label: "Deinterlace (Vulkan)",
+    media: "video",
+    category: "Vulkan",
+    keywords: ["bwdif", "yadif", "interlaced", "combing", "fields", "gpu", "vulkan"],
+    gpu: "vulkan",
+    description: "Deinterlace (bwdif) on the GPU with Vulkan. One frame per frame, or one per field (double frame rate).",
+    params: [
+      {
+        name: "mode",
+        label: "Output",
+        type: "enum",
+        default: "send_frame",
+        always: true,
+        face: true,
+        options: opts(["send_frame", "frame per frame"], ["send_field", "frame per field (2× fps)"]),
+      },
+      { name: "parity", label: "Field order", type: "enum", default: "auto", options: opts("auto", ["tff", "top field first"], ["bff", "bottom field first"]) },
+      { name: "deint", label: "Frames", type: "enum", default: "all", options: opts(["all", "all"], ["interlaced", "only marked interlaced"]) },
+    ],
+    inputs: () => [vIn()],
+    outputs: () => [vOut()],
+    transform: ([i], p) => {
+      const f = asVideo(i);
+      return [{ ...f, fps: p.mode === "send_field" && f.fps ? f.fps * 2 : f.fps, hw: "vulkan" }];
+    },
+  },
+  {
+    id: "overlay_vulkan",
+    ffName: "overlay_vulkan",
+    label: "Overlay (Vulkan)",
+    media: "video",
+    category: "Vulkan",
+    keywords: ["watermark", "logo", "picture in picture", "pip", "gpu", "vulkan"],
+    gpu: "vulkan",
+    description: "Draw the second input on top of the first at x,y (pixels) on the GPU with Vulkan. Both need the same pixel format.",
+    params: [
+      { name: "x", label: "X", type: "int", default: 0, min: 0, always: true, face: true },
+      { name: "y", label: "Y", type: "int", default: 0, min: 0, always: true, face: true },
+    ],
+    inputs: () => [vIn("main", "main"), vIn("overlay", "overlay")],
+    outputs: () => [vOut()],
+    transform: ([main]) => [{ ...asVideo(main), hw: "vulkan" }],
+  },
+  {
+    id: "xfade_vulkan",
+    ffName: "xfade_vulkan",
+    label: "Crossfade (Vulkan)",
+    media: "video",
+    category: "Vulkan",
+    keywords: ["transition", "dissolve", "wipe", "xfade", "gpu", "vulkan"],
+    gpu: "vulkan",
+    description: "Transition from the first clip into the second on the GPU with Vulkan. Both need the same size, frame rate and pixel format.",
+    params: [
+      { name: "transition", label: "Transition", type: "enum", default: "fade", always: true, face: true, options: opts(...XFADE_VULKAN, ["wipetl", "wipe top left"], ["wipetr", "wipe top right"], ["wipebl", "wipe bottom left"], ["wipebr", "wipe bottom right"]) },
+      { name: "duration", label: "Duration (s)", type: "string", default: "1", always: true },
+      { name: "offset", label: "Offset (s)", type: "string", default: "5", always: true, face: true },
+    ],
+    inputs: () => [vIn("a", "from"), vIn("b", "to")],
+    outputs: () => [vOut()],
+    transform: ([a]) => [{ ...asVideo(a), hw: "vulkan" }],
   },
   {
     id: "fruc_vulkan",
@@ -1310,6 +1626,23 @@ export const FILTERS: FilterDef[] = [
 ];
 
 export const FILTERS_BY_ID: Record<string, FilterDef> = Object.fromEntries(FILTERS.map((f) => [f.id, f]));
+
+/** Remove letterbox with "Run on" set to a GPU: the same node with another filter behind it. */
+export const LETTERBOX_GPU: Record<HwApi, FilterDef> = { cuda: letterboxOn("cuda"), vulkan: letterboxOn("vulkan") };
+
+function letterboxOn(api: HwApi): FilterDef {
+  return {
+    ...FILTERS_BY_ID.letterbox,
+    ffName: api === "cuda" ? "scale_cuda" : "libplacebo",
+    gpu: api,
+    build: (p, _args, input) => gpuCrop(api, letterboxBox(p), input),
+    transform: ([i], p) => {
+      const f = asVideo(i);
+      const { dw, dh } = letterboxBox(p);
+      return [{ ...f, width: f.width === undefined ? undefined : f.width - dw, height: f.height === undefined ? undefined : f.height - dh, hw: api }];
+    },
+  };
+}
 
 export function defaultParams(params: ParamDef[]): ParamValues {
   return Object.fromEntries(params.map((p) => [p.name, p.default]));

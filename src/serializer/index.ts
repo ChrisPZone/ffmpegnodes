@@ -14,9 +14,9 @@ import {
 import { resolveEncoders } from "../model/encoders";
 import { activeGraph } from "../model/active";
 import { inputDemuxArgs } from "../model/sequence";
-import { encoderOnGpuFrames, gpuResidency, needsVulkanFrames, transferInto, uploadDevice, vulkanUploadDevice } from "../model/hw";
-import { uploadFormat } from "../model/format";
-import { filterDefOf, filterUploadFormat } from "../nodes/defs/generic";
+import { encoderOnGpuFrames, framesOnGpu, gpuResidency, needsVulkanFrames, transferInto, uploadDevice, vulkanUploadDevice } from "../model/hw";
+import { encoderUploadFormat, type VideoFormat } from "../model/format";
+import { filterDefOf, filterUploadFormat, needsExactFrames } from "../nodes/defs/generic";
 import { negotiate } from "../validation/negotiate";
 import { getEncoderSchema, isParamVisible, withDefaults } from "../nodes/defs/encoders";
 import { findPad, getPads, HDR10PLUS_IN, parseInputPad, typeRelativeIndex } from "../nodes/defs";
@@ -239,10 +239,22 @@ export function serialize(input: Graph, opts: SerializeOptions = {}): SerializeR
   };
   const transfer = (consumerId: string, src: FrameSource): string | undefined => {
     const consumer = nodes.get(consumerId);
-    const t = consumer && transferInto(graph, residency, consumer, src);
-    if (!t) return undefined;
+    if (!consumer) return undefined;
+    let t = transferInto(graph, residency, consumer, src);
     const f = neg.padFormat(src.nodeId, src.padId);
     let pix = f?.media === "video" ? f.pix_fmt : undefined;
+    const cd = consumer.data.kind === "filter" ? filterDefOf(consumer.data) : undefined;
+    if (!t && cd && f?.media === "video" && needsExactFrames(cd.ffName, f)) {
+      const e = edges.find((x) => x.target === consumerId && x.source === src.nodeId && x.sourceHandle === src.padId);
+      // frames uploaded again have the exact size; only the first input sets the output's
+      if (e?.targetHandle === cd.inputs({})[0]?.id) t = { download: "cuda", upload: "cuda" };
+    }
+    if (!t) {
+      // Vulkan encoders take nv12 / p010le only, also from frames that already are in Vulkan memory
+      if (consumer.data.kind !== "encoder" || !needsVulkanFrames((consumer.data as ResolvedEncoderData).codec)) return undefined;
+      const want = encoderUploadFormat("vulkan", pix);
+      return framesOnGpu(graph, residency, src.nodeId, src.padId) === "vulkan" && want !== pix ? `libplacebo=format=${want}` : undefined;
+    }
     const parts: string[] = [];
     if (t.download) {
       pix ??= "nv12";
@@ -252,9 +264,10 @@ export function serialize(input: Graph, opts: SerializeOptions = {}): SerializeR
       // a Vulkan encoder's pixel format is applied here, since it takes no -pix_fmt
       const ed = consumer.data.kind === "encoder" ? (consumer.data as ResolvedEncoderData) : undefined;
       const set = ed?.params.pix_fmt && ed.params.pix_fmt !== "auto" ? String(ed.params.pix_fmt) : undefined;
-      const def = consumer.data.kind === "filter" ? filterDefOf(consumer.data) : undefined;
-      const up = set ? uploadFormat(t.upload, set) : (firstInputFormat(consumer, src) ?? (def ? filterUploadFormat(def, pix) : uploadFormat(t.upload, pix)));
-      const fmt = up && up !== pix ? `format=${up},` : "";
+      const up = cd ? (firstInputFormat(consumer, src) ?? filterUploadFormat(cd, pix)) : encoderUploadFormat(t.upload, set ?? pix);
+      // a CPU filter may hand out another format than it got (hqdn3d turns nv12 into yuv420p), so it is always named
+      const fromFilter = !t.download && nodes.get(src.nodeId)?.data.kind === "filter";
+      const fmt = up && (up !== pix || fromFilter) ? `format=${up},` : "";
       if (t.upload === "cuda") {
         const dev = uploadDevice(graph, consumerId);
         parts.push(`${fmt}hwupload_cuda${dev ? `=device=${dev}` : ""}`);
@@ -275,6 +288,11 @@ export function serialize(input: Graph, opts: SerializeOptions = {}): SerializeR
     diagnostics,
     transfer,
     opts.instanceIds,
+    (n) => {
+      const e = edges.find((x) => x.target === n.id);
+      const f = e && neg.padFormat(e.source, e.sourceHandle ?? "");
+      return f?.media === "video" ? f : ({ media: "video" } satisfies VideoFormat);
+    },
   );
   const sinks = jobs.flatMap((j) => (j.source.kind === "encode" && j.source.frames ? [j.source.frames] : []));
   fg.plan(sinks);
