@@ -63,13 +63,24 @@ jobs:
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: ffmpegnodes ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
-          # Install notes for every release; keep them at the end of the release notes.
+          # Download and install notes for every release; "What's new" goes above them.
           releaseBody: |
+            ## Which file?
+            - **Windows:** `x64-setup.exe` (or the `.msi`)
+            - **macOS:** `aarch64.dmg` for Apple Silicon, `x64.dmg` for Intel
+            - **Linux (x86_64):** `.deb` (Debian, Ubuntu), `.rpm` (Fedora, openSUSE) or `.AppImage`
+
+            The `.sig`, `.app.tar.gz` and `latest.json` files are for in-app updates. Already installed? Update from inside the app (`.deb` and `.rpm`: install the new package).
+
             ## Install notes
-            - Unsigned builds
-            - ffmpeg and ffprobe are not included: install them and set their paths in ⚙ Settings. Use static builds.
-            - macOS: right-click the app → Open the first time
-            - Windows: SmartScreen → More info → Run anyway
+            - ffmpeg and ffprobe are not included: install them (static builds recommended). If they are not on your PATH, set their paths in ⚙ Settings.
+            - The builds are unsigned, so your system warns you the first time:
+              - Windows: SmartScreen → More info → Run anyway
+              - macOS: try to open the app, then System Settings → Privacy & Security → Open Anyway. On macOS 14 or older, right-click the app → Open.
+              - macOS says the app "is damaged": run `xattr -cr /Applications/ffmpegnodes.app` in Terminal
+            - Linux AppImage: make it executable first (`chmod +x`)
+
+            [Report a problem](https://github.com/ChrisPZone/ffmpegnodes/issues) · [Support this project](https://ko-fi.com/chrispzone)
           releaseDraft: true
           # latest.json for in-app updates; the app reads it from the newest published release
           uploadUpdaterJson: true
